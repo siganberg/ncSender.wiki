@@ -155,19 +155,33 @@ Sends G-code commands to the CNC controller.
   - `commandId` (string): Unique identifier for this command
   - `displayCommand` (string): Human-readable name for UI
   - `meta` (object): Additional metadata
-    - `sourceId` (string): Track command source
+    - `sourceId` (string): Track command source (**Auto-generated if not provided**)
     - `autoInjected` (boolean): Mark as auto-injected
     - `jobControl` (boolean): Mark as job control command
     - And more...
 
 **Returns:** Promise that resolves with controller response
 
+**Automatic sourceId:**
+- If you don't provide a `sourceId`, it will be automatically set to `plugin:<pluginId>`
+- Example: For plugin `com.example.myplugin`, sourceId becomes `plugin:com.example.myplugin`
+- This allows filtering and tracking plugin-generated commands in the console and logs
+
 **Example:**
 ```javascript
+// Simple usage - sourceId automatically set to 'plugin:com.example.myplugin'
+await ctx.sendGcode('G28');
+
+// With display command
+await ctx.sendGcode('G28', {
+  displayCommand: 'Home All Axes'
+});
+
+// With custom sourceId (overrides auto-generated one)
 await ctx.sendGcode('G28', {
   displayCommand: 'Home All Axes',
   meta: {
-    sourceId: 'my-plugin',
+    sourceId: 'custom-name',  // Optional: override default
     autoInjected: true
   }
 });
@@ -1063,7 +1077,27 @@ const settings = ctx.getSettings();
 const width = settings.lastWidth || 100;
 ```
 
-### 5. Clean Up in onUnload
+### 5. sourceId is Auto-Generated
+
+The `sourceId` field is automatically set to `plugin:<pluginId>` for all commands sent via `ctx.sendGcode()`. This helps track which plugin sent which command.
+
+```javascript
+// Auto-tagged as 'plugin:com.example.myplugin'
+await ctx.sendGcode('G28');
+
+// Only override if you have a specific reason
+await ctx.sendGcode('G28', {
+  meta: { sourceId: 'custom-workflow' }  // Rarely needed
+});
+```
+
+**Benefits:**
+- Commands are automatically categorized and filterable in logs
+- Console can show/hide plugin commands separately
+- Plugin event handlers can filter by sourceId
+- Debugging is easier when you can see which plugin sent what
+
+### 6. Clean Up in onUnload
 
 Release resources and clear state when plugin unloads.
 
@@ -1084,7 +1118,7 @@ export function onUnload() {
 }
 ```
 
-### 6. Respect Units Preference
+### 7. Respect Units Preference
 
 Always check user's units preference and convert accordingly.
 
