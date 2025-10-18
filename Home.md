@@ -29,6 +29,7 @@ ncSender is a cross-platform CNC controller application that provides a clean, i
 - [Firmware Settings Browser](Firmware-Settings-Browser) - Managing GrblHAL parameters
 - [Macros](Macros) - Creating and using custom command sequences
 - [Headless Mode](Headless-Mode) - Running ncSender as a network server
+- [Plugin Development Guide](Plugin-Development-Guide) - Creating custom plugins for ncSender
 
 ### Reference
 - [Button Interactions](Button-Interactions) - Click, long-press, and special actions
