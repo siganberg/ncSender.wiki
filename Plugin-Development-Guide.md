@@ -753,8 +753,169 @@ POST /api/plugins/install
 Content-Type: multipart/form-data
 Body: plugin=<zip-file>
 
+# Install plugin from GitHub URL
+POST /api/plugins/install-from-github
+Content-Type: application/json
+Body: {
+  "url": "https://github.com/owner/repo/tree/main/path/to/plugin"
+}
+
 # Register existing plugin directory
 POST /api/plugins/:pluginId/register
+```
+
+**Installing from GitHub:**
+
+Users can install plugins directly from GitHub repositories using the UI or API. The GitHub URL installation:
+
+- Only supports the `main` branch for security reasons
+- Downloads the repository as a ZIP file
+- Extracts the specified plugin directory
+- Validates the manifest
+- Automatically enables the plugin
+
+**Example GitHub URLs:**
+```
+https://github.com/siganberg/ncSender/tree/main/plugins/com.ncsender.autodustboot
+https://github.com/siganberg/ncSender/tree/main/plugins/com.ncsender.surfacing
+```
+
+---
+
+## Plugin Distribution
+
+### Publishing Your Plugin
+
+There are three ways to distribute your plugin to users:
+
+#### 1. GitHub Repository (Recommended)
+
+The easiest way to share your plugin is through a GitHub repository:
+
+1. Create a public GitHub repository
+2. Add your plugin in a dedicated folder (e.g., `plugins/com.yourname.pluginname/`)
+3. Include `manifest.json`, `index.js`, and optional `icon.svg`
+4. Share the GitHub URL with users
+
+**Example URL format:**
+```
+https://github.com/username/repository/tree/main/plugins/com.yourname.pluginname
+```
+
+Users can install directly from ncSender:
+- Open Settings > Plugins
+- Click "Install Plugin"
+- Switch to "GitHub URL" tab
+- Paste your plugin's GitHub URL
+- Click "Install from GitHub"
+
+**Advantages:**
+- No need to create ZIP files manually
+- Users always get the latest version
+- Easy updates via git
+- Version control history
+
+#### 2. ZIP File Distribution
+
+Package your plugin as a ZIP file for direct distribution:
+
+```bash
+cd ~/Library/Application Support/ncSender/plugins
+zip -r com.example.myplugin.zip com.example.myplugin/
+```
+
+**ZIP structure:**
+```
+com.example.myplugin.zip
+└── com.example.myplugin/
+    ├── manifest.json
+    ├── index.js
+    ├── icon.svg (optional)
+    └── README.md (optional)
+```
+
+Users can install via:
+- Settings > Plugins > Install Plugin > ZIP File tab
+- Select your ZIP file
+
+#### 3. Manual Installation
+
+For development or private plugins, users can manually copy the plugin directory:
+
+```bash
+# macOS
+cp -r com.example.myplugin ~/Library/Application Support/ncSender/plugins/
+
+# Linux
+cp -r com.example.myplugin ~/.config/ncSender/plugins/
+
+# Windows
+xcopy com.example.myplugin %APPDATA%\ncSender\plugins\com.example.myplugin /E /I
+```
+
+After copying, users need to:
+- Restart ncSender, or
+- Use the "Reload" button in Settings > Plugins
+
+### Plugin Registration
+
+After installation, plugins must be registered and enabled. This happens automatically when installing via:
+- GitHub URL
+- ZIP file upload
+- API endpoints
+
+For manual installations, use the register endpoint:
+
+```bash
+POST /api/plugins/com.example.myplugin/register
+```
+
+### Publishing Guidelines
+
+When publishing your plugin:
+
+1. **Documentation**
+   - Include a README.md explaining what the plugin does
+   - Document all configuration options
+   - Provide usage examples
+   - List any dependencies or requirements
+
+2. **Versioning**
+   - Use semantic versioning (MAJOR.MINOR.PATCH)
+   - Update version in manifest.json for each release
+   - Consider using git tags for releases
+
+3. **Icon**
+   - Provide an icon.svg for better UI integration
+   - Use 64x64px viewBox for consistency
+   - Keep it simple and recognizable
+
+4. **Testing**
+   - Test with both metric and imperial units
+   - Test with different G-code files
+   - Test plugin reload/disable/enable
+   - Test on different platforms if possible
+
+5. **Security**
+   - Never include hardcoded credentials
+   - Validate all user inputs
+   - Use ctx.log() for debugging, not console.log()
+   - Handle errors gracefully
+
+### Example Plugin Repository Structure
+
+```
+my-ncsender-plugin/
+├── README.md                           # Plugin documentation
+├── LICENSE                             # Plugin license
+└── plugins/
+    └── com.example.myplugin/
+        ├── manifest.json               # Required
+        ├── index.js                    # Required
+        ├── icon.svg                    # Optional but recommended
+        ├── README.md                   # Plugin-specific docs
+        └── examples/                   # Optional examples
+            └── sample-config.json
 ```
 
 ---
