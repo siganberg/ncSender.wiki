@@ -69,7 +69,8 @@ Every plugin requires a `manifest.json` file:
     "onBeforeJobStart",
     "onBeforeGcodeLine",
     "onAfterGcodeLine",
-    "onAfterJobEnd"
+    "onAfterJobEnd",
+    "message"
   ],
   "permissions": ["gcode.modify"]
 }
@@ -305,6 +306,68 @@ ctx.registerEventHandler('onAfterJobEnd', async (context) => {
 }
 ```
 
+#### message
+
+Called when plugin dialogs send messages to the server-side plugin. This enables bidirectional communication between dialog UI and plugin backend.
+
+```javascript
+ctx.registerEventHandler('message', async (data) => {
+  if (!data) return;
+
+  // Handle different message types
+  if (data.event === 'custom-action') {
+    ctx.log('Custom action triggered:', data.payload);
+
+    // Process the action
+    const result = await performCustomAction(data.payload);
+
+    // Optionally broadcast result back to clients
+    ctx.broadcast('plugin:action-complete', result);
+
+    return { success: true, result };
+  }
+
+  if (data.event === 'get-data') {
+    const settings = ctx.getSettings();
+    return { success: true, data: settings };
+  }
+});
+```
+
+**Message flow:**
+1. Dialog JavaScript sends: `window.postMessage({type: 'plugin-message', data: {...}}, '*')`
+2. PluginDialog component intercepts and forwards to WebSocket
+3. Server-side plugin receives via 'message' event handler
+4. Plugin can return data or broadcast events back to clients
+
+**Data parameter:**
+```javascript
+{
+  event: "custom-action",     // Event identifier
+  payload: { /* ... */ }      // Event-specific data
+}
+```
+
+**Example: Sending commands from dialog**
+```javascript
+// In dialog <script> tag:
+window.postMessage({
+  type: 'plugin-message',
+  data: {
+    event: 'send-gcode',
+    payload: { command: 'G28' }
+  }
+}, '*');
+
+// In plugin's onLoad():
+ctx.registerEventHandler('message', async (data) => {
+  if (data.event === 'send-gcode') {
+    await ctx.sendGcode(data.payload.command);
+    return { success: true };
+  }
+});
+```
+
 ### Event Processing
 
 - **onBeforeJobStart** and **onBeforeGcodeLine**: Events are chained - each plugin's handler receives the output of the previous plugin
@@ -531,6 +594,299 @@ Use these CSS custom properties in your dialog HTML for consistent theming:
 ```javascript
 // From within dialog JavaScript:
 window.postMessage({type: 'close-plugin-dialog'}, '*');
+```
+
+### Dialog Communication with Server-Side Handlers
+
+Plugin dialogs can communicate bidirectionally with server-side plugin handlers using the message passing API.
+
+#### Sending Messages from Dialog to Server
+
+From within your dialog's JavaScript, send messages to your server-side plugin handler:
+
+```javascript
+// Send message to server-side plugin
+window.postMessage({
+  type: 'plugin-message',
+  data: {
+    event: 'custom-event',
+    payload: { foo: 'bar' }
+  }
+}, '*');
+```
+
+The message flow:
+1. Dialog JavaScript calls `window.postMessage()`
+2. PluginDialog component intercepts the message
+3. Message is forwarded via WebSocket as `plugin:{pluginId}:message`
+4. Server-side plugin handler receives the message
+
+#### Registering Server-Side Message Handler
+
+In your plugin's `onLoad()` function, register a handler for the 'message' event:
+
+```javascript
+export function onLoad(ctx) {
+  ctx.registerEventHandler('message', async (data) => {
+    if (!data) return;
+
+    if (data.event === 'custom-event') {
+      ctx.log('Received custom event:', data.payload);
+
+      // Process the request
+      const result = await doSomething(data.payload);
+
+      // Optionally broadcast response back to clients
+      ctx.broadcast('plugin:custom-response', result);
+
+      return { success: true, result };
+    }
+  });
+}
+```
+
+#### Complete Bidirectional Communication Example
+
+```javascript
+export function onLoad(ctx) {
+  // Register server-side message handler
+  ctx.registerEventHandler('message', async (data) => {
+    if (data.event === 'auto-calibrate') {
+      ctx.log('Auto-calibrate triggered');
+
+      const settings = ctx.getSettings();
+      const appSettings = ctx.getAppSettings();
+      const port = appSettings.senderPort || 8090;
+
+      // Send G-code command
+      try {
+        const response = await fetch(`http://localhost:${port}/api/send-command`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            command: 'G38.5 G91 Z50 F200\n$#=5063',
+            meta: { source: 'plugin-auto-calibrate' }
+          })
+        });
+
+        if (!response.ok) {
+          throw new Error('Command failed');
+        }
+
+        ctx.log('Auto-calibrate command sent successfully');
+        return { success: true };
+      } catch (error) {
+        ctx.log('Auto-calibrate failed:', error);
+        return { success: false, error: error.message };
+      }
+    }
+  });
+
+  // Show dialog with communication
+  ctx.registerToolMenu('Auto Calibrate', async () => {
+    ctx.showDialog('Auto Calibrate', `
+      <button id="calibrate-btn">Start Auto Calibrate</button>
+      <div id="status"></div>
+
+      <script>
+        document.getElementById('calibrate-btn').addEventListener('click', () => {
+          // Send message to server-side handler
+          window.postMessage({
+            type: 'plugin-message',
+            data: {
+              event: 'auto-calibrate',
+              payload: {}
+            }
+          }, '*');
+
+          document.getElementById('status').textContent = 'Calibrating...';
+        });
+      </script>
+    `);
+  });
+}
+```
+
+### Receiving Real-Time CNC Data in Dialogs
+
+Plugin dialogs can receive real-time data from the CNC controller via postMessage events.
+
+#### Listening for CNC Data
+
+The PluginDialog component automatically forwards all `cnc-data` events to plugin dialogs. Listen for these events in your dialog JavaScript:
+
+```javascript
+// In dialog <script> tag
+window.addEventListener('message', (event) => {
+  if (!event.data || event.data.type !== 'cnc-data') return;
+
+  const cncData = event.data.data;
+  console.log('Received CNC data:', cncData);
+
+  // Process CNC data (it's a string from the controller)
+  if (typeof cncData === 'string') {
+    // Parse probe results
+    if (cncData.includes('PARAM:5063')) {
+      console.log('Probe completed, Z value updated');
+      // React to probe completion
+    }
+
+    // Parse other CNC messages
+    if (cncData.includes('ok')) {
+      console.log('Command completed');
+    }
+  }
+});
+```
+
+#### Example: Auto-Calculating Zones from Probe Data
+
+```javascript
+ctx.showDialog('Probe & Calculate', `
+  <div>
+    <button id="probe-btn">Start Probe</button>
+    <p>Zone 1: <input id="zone1" type="text" readonly></p>
+    <p>Zone 2: <input id="zone2" type="text" readonly></p>
+  </div>
+
+  <script>
+    // Listen for CNC data
+    window.addEventListener('message', (event) => {
+      if (!event.data || event.data.type !== 'cnc-data') return;
+
+      const cncData = event.data.data;
+
+      // When probe completes, PARAM:5063 is sent
+      if (typeof cncData === 'string' && cncData.includes('PARAM:5063')) {
+        // Get current machine Z from server state
+        const axisZ = document.getElementById('axis-z');
+        const machineZ = parseFloat(axisZ.textContent);
+
+        if (isFinite(machineZ)) {
+          // Calculate zones based on probe result
+          const zone1 = machineZ - 3;
+          const zone2 = machineZ + 2;
+
+          document.getElementById('zone1').value = zone1.toFixed(3);
+          document.getElementById('zone2').value = zone2.toFixed(3);
+
+          console.log('Zones calculated:', { zone1, zone2 });
+        }
+      }
+    });
+
+    // Send probe command
+    document.getElementById('probe-btn').addEventListener('click', () => {
+      window.postMessage({
+        type: 'plugin-message',
+        data: {
+          event: 'start-probe',
+          payload: {}
+        }
+      }, '*');
+    });
+  </script>
+`);
+```
+
+### Accessing Server State in Dialogs
+
+Plugin dialogs receive initial server state when opened and continuous updates as state changes.
+
+#### Initial Server State
+
+When a dialog opens, it automatically receives the current server state:
+
+```javascript
+// In dialog <script> tag
+window.addEventListener('message', (event) => {
+  if (!event.data || event.data.type !== 'server-state-update') return;
+
+  const state = event.data.state;
+  console.log('Server state:', state);
+
+  // Access machine coordinates
+  if (state.machineCoordinates) {
+    const { x, y, z } = state.machineCoordinates;
+    console.log('Machine position:', x, y, z);
+  }
+
+  // Access work coordinates
+  if (state.workCoordinates) {
+    const { x, y, z } = state.workCoordinates;
+    console.log('Work position:', x, y, z);
+  }
+
+  // Check connection status
+  if (state.connectionStatus) {
+    console.log('Connected:', state.connectionStatus.connected);
+  }
+});
+```
+
+#### Displaying Live Machine Coordinates
+
+```javascript
+ctx.showDialog('Live Position', `
+  <div>
+    <h3>Machine Position</h3>
+    <p>X: <span id="axis-x">0.000</span></p>
+    <p>Y: <span id="axis-y">0.000</span></p>
+    <p>Z: <span id="axis-z">0.000</span></p>
+  </div>
+
+  <script>
+    // Update display from server state
+    function updateAxisDisplay(coords) {
+      if (!coords) return;
+
+      const axisX = document.getElementById('axis-x');
+      const axisY = document.getElementById('axis-y');
+      const axisZ = document.getElementById('axis-z');
+
+      if (axisX && coords.x !== undefined) {
+        axisX.textContent = coords.x.toFixed(3);
+      }
+      if (axisY && coords.y !== undefined) {
+        axisY.textContent = coords.y.toFixed(3);
+      }
+      if (axisZ && coords.z !== undefined) {
+        axisZ.textContent = coords.z.toFixed(3);
+      }
+    }
+
+    // Listen for server state updates
+    window.addEventListener('message', (event) => {
+      if (!event.data || event.data.type !== 'server-state-update') return;
+
+      const state = event.data.state;
+
+      // Extract coordinates from state
+      if (state.machineCoordinates) {
+        updateAxisDisplay(state.machineCoordinates);
+      }
+    });
+  </script>
+`);
+```
+
+#### Available Server State Properties
+
+The server state object includes:
+
+```javascript
+{
+  machineCoordinates: { x: 0, y: 0, z: 0 },
+  workCoordinates: { x: 0, y: 0, z: 0 },
+  connectionStatus: {
+    connected: true,
+    port: '/dev/ttyUSB0'
+  },
+  controllerState: 'Idle',  // or 'Run', 'Hold', 'Alarm', etc.
+  feedRate: 1000,
+  spindleSpeed: 12000,
+  // ... other controller state
+}
 ```
 
 ### Configuration UI
@@ -1175,6 +1531,323 @@ export function onUnload() {
   console.log('Progress monitor unloaded');
 }
 ```
+
+### Example 5: Interactive Probe Tool with Real-Time Feedback
+
+Complete example showing bidirectional communication, real-time CNC data, and server state updates.
+
+```javascript
+export function onLoad(ctx) {
+  // Register message handler for dialog commands
+  ctx.registerEventHandler('message', async (data) => {
+    if (!data) return;
+
+    // Handle probe command from dialog
+    if (data.event === 'start-probe') {
+      ctx.log('Starting probe sequence');
+
+      const settings = ctx.getSettings();
+      const appSettings = ctx.getAppSettings();
+      const port = appSettings.senderPort || 8090;
+
+      // Probe sequence: move down until contact, then report position
+      const probeGCode = `
+        G38.5 G91 Z50 F200
+        $#=5063
+      `.trim();
+
+      try {
+        const response = await fetch(`http://localhost:${port}/api/send-command`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            command: probeGCode,
+            meta: { source: 'probe-tool' }
+          })
+        });
+
+        if (!response.ok) {
+          throw new Error('Probe command failed');
+        }
+
+        ctx.log('Probe sequence started');
+        return { success: true };
+      } catch (error) {
+        ctx.log('Probe failed:', error);
+        return { success: false, error: error.message };
+      }
+    }
+
+    // Handle save-position command
+    if (data.event === 'save-position') {
+      const { name, x, y, z } = data.payload;
+      ctx.log(`Saving position ${name}:`, { x, y, z });
+
+      const settings = ctx.getSettings();
+      const positions = settings.savedPositions || {};
+      positions[name] = { x, y, z };
+
+      ctx.setSettings({
+        ...settings,
+        savedPositions: positions
+      });
+
+      ctx.log('Position saved successfully');
+      return { success: true };
+    }
+  });
+
+  // Register tool menu item
+  ctx.registerToolMenu('Probe Tool', async () => {
+    const settings = ctx.getSettings();
+    const savedPositions = settings.savedPositions || {};
+
+    ctx.showDialog('Probe Tool', `
+      <style>
+        .probe-container {
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 20px;
+        }
+        .position-display {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 10px;
+          padding: 15px;
+          background: var(--color-surface-muted);
+          border-radius: var(--radius-small);
+        }
+        .axis-label {
+          font-weight: bold;
+          color: var(--color-text-secondary);
+        }
+        .axis-value {
+          font-size: 1.2em;
+          font-family: monospace;
+          color: var(--color-text-primary);
+        }
+        .button-group {
+          display: flex;
+          gap: 10px;
+        }
+        button {
+          flex: 1;
+          padding: 12px;
+          background: var(--color-accent);
+          color: white;
+          border: none;
+          border-radius: var(--radius-small);
+          cursor: pointer;
+          font-weight: 500;
+        }
+        button:disabled {
+          opacity: 0.5;
+          cursor: not-allowed;
+        }
+        button.secondary {
+          background: var(--color-surface-muted);
+          color: var(--color-text-primary);
+        }
+        #status {
+          padding: 10px;
+          border-radius: var(--radius-small);
+          text-align: center;
+        }
+        .success { background: #10b981; color: white; }
+        .error { background: #ef4444; color: white; }
+        .info { background: var(--color-surface-muted); }
+        .saved-positions {
+          margin-top: 20px;
+        }
+        .position-item {
+          display: flex;
+          justify-content: space-between;
+          padding: 8px;
+          background: var(--color-surface-muted);
+          margin-bottom: 5px;
+          border-radius: var(--radius-small);
+        }
+      </style>
+
+      <div class="probe-container">
+        <h3>Current Position</h3>
+        <div class="position-display">
+          <div>
+            <div class="axis-label">X</div>
+            <div class="axis-value" id="axis-x">0.000</div>
+          </div>
+          <div>
+            <div class="axis-label">Y</div>
+            <div class="axis-value" id="axis-y">0.000</div>
+          </div>
+          <div>
+            <div class="axis-label">Z</div>
+            <div class="axis-value" id="axis-z">0.000</div>
+          </div>
+        </div>
+
+        <div class="button-group">
+          <button id="probe-btn">Start Probe</button>
+          <button id="save-btn" class="secondary">Save Position</button>
+        </div>
+
+        <div id="status" class="info" style="display: none;"></div>
+
+        <div class="saved-positions">
+          <h4>Saved Positions</h4>
+          <div id="positions-list"></div>
+        </div>
+      </div>
+
+      <script>
+        const savedPositions = ${JSON.stringify(savedPositions)};
+
+        // Display saved positions
+        function updatePositionsList() {
+          const list = document.getElementById('positions-list');
+          list.innerHTML = '';
+
+          for (const [name, pos] of Object.entries(savedPositions)) {
+            const item = document.createElement('div');
+            item.className = 'position-item';
+            item.innerHTML = \`
+              <span>\${name}</span>
+              <span>X: \${pos.x.toFixed(3)} Y: \${pos.y.toFixed(3)} Z: \${pos.z.toFixed(3)}</span>
+            \`;
+            list.appendChild(item);
+          }
+        }
+
+        updatePositionsList();
+
+        // Update axis display from server state
+        function updateAxisDisplay(coords) {
+          if (!coords) return;
+
+          const axisX = document.getElementById('axis-x');
+          const axisY = document.getElementById('axis-y');
+          const axisZ = document.getElementById('axis-z');
+
+          if (axisX && coords.x !== undefined) {
+            axisX.textContent = coords.x.toFixed(3);
+          }
+          if (axisY && coords.y !== undefined) {
+            axisY.textContent = coords.y.toFixed(3);
+          }
+          if (axisZ && coords.z !== undefined) {
+            axisZ.textContent = coords.z.toFixed(3);
+          }
+        }
+
+        // Show status message
+        function showStatus(message, type) {
+          const status = document.getElementById('status');
+          status.textContent = message;
+          status.className = type;
+          status.style.display = 'block';
+
+          setTimeout(() => {
+            status.style.display = 'none';
+          }, 3000);
+        }
+
+        // Listen for server state updates
+        window.addEventListener('message', (event) => {
+          if (!event.data) return;
+
+          // Handle server state updates
+          if (event.data.type === 'server-state-update') {
+            const state = event.data.state;
+            if (state.machineCoordinates) {
+              updateAxisDisplay(state.machineCoordinates);
+            }
+          }
+
+          // Handle CNC data for probe completion
+          if (event.data.type === 'cnc-data') {
+            const cncData = event.data.data;
+
+            if (typeof cncData === 'string' && cncData.includes('PARAM:5063')) {
+              showStatus('Probe completed successfully!', 'success');
+
+              // Get final position
+              const axisZ = document.getElementById('axis-z');
+              const zValue = parseFloat(axisZ.textContent);
+
+              if (isFinite(zValue)) {
+                console.log('Probe Z position:', zValue);
+              }
+            }
+          }
+        });
+
+        // Start probe button
+        document.getElementById('probe-btn').addEventListener('click', () => {
+          const btn = document.getElementById('probe-btn');
+          btn.disabled = true;
+
+          showStatus('Starting probe sequence...', 'info');
+
+          // Send probe command to server
+          window.postMessage({
+            type: 'plugin-message',
+            data: {
+              event: 'start-probe',
+              payload: {}
+            }
+          }, '*');
+
+          // Re-enable button after 3 seconds
+          setTimeout(() => {
+            btn.disabled = false;
+          }, 3000);
+        });
+
+        // Save position button
+        document.getElementById('save-btn').addEventListener('click', () => {
+          const name = prompt('Enter position name:');
+          if (!name) return;
+
+          const x = parseFloat(document.getElementById('axis-x').textContent);
+          const y = parseFloat(document.getElementById('axis-y').textContent);
+          const z = parseFloat(document.getElementById('axis-z').textContent);
+
+          // Send save command to server
+          window.postMessage({
+            type: 'plugin-message',
+            data: {
+              event: 'save-position',
+              payload: { name, x, y, z }
+            }
+          }, '*');
+
+          showStatus(\`Position "\${name}" saved!\`, 'success');
+
+          // Add to local list
+          savedPositions[name] = { x, y, z };
+          updatePositionsList();
+        });
+      </script>
+    `);
+  }, {
+    clientOnly: true,
+    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3" stroke="currentColor" stroke-width="2"/></svg>'
+  });
+}
+
+export function onUnload() {
+  console.log('Probe tool unloaded');
+}
+```
+
+**This example demonstrates:**
+- Bidirectional communication (dialog ↔ server handler)
+- Real-time server state updates (live position display)
+- CNC data monitoring (probe completion detection)
+- Settings persistence (saved positions)
+- Modern UI patterns (status messages, button states)
+- Error handling and user feedback
 
 ---
 
