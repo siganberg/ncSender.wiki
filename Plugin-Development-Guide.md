@@ -820,6 +820,152 @@ Use these CSS custom properties in dialogs for consistent theming:
 --radius-small           /* Small border radius */
 ```
 
+### Built-in UI Components
+
+ncSender provides Web Components that plugins can use in their dialogs for consistent UI/UX:
+
+#### nc-step-control
+
+Step size and feed rate selector that automatically syncs across the application.
+
+```html
+<nc-step-control></nc-step-control>
+```
+
+**Features:**
+- Step size chips (0.1mm, 1mm, 10mm)
+- Feed rate dropdown (auto-adjusts based on step)
+- Automatic unit conversion (metric/imperial)
+- Syncs with other instances via events
+
+**Styling:**
+
+```css
+/* Control size and alignment */
+nc-step-control {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  transform: scale(0.95);  /* Scale down if needed */
+}
+```
+
+**Events emitted:**
+
+```javascript
+// Listen for changes
+window.addEventListener('nc:step-changed', (e) => {
+  console.log('Step changed to:', e.detail.step);  // 0.1, 1, or 10
+});
+
+window.addEventListener('nc:feed-rate-changed', (e) => {
+  console.log('Feed rate changed to:', e.detail.feedRate);  // e.g., 3000
+});
+```
+
+#### nc-jog-control
+
+XYZ jog controls that automatically sync with step and feed rate settings.
+
+```html
+<nc-jog-control></nc-jog-control>
+```
+
+**Features:**
+- 3x3 XY joystick grid with diagonal movement
+- Z+ / Z- buttons
+- Center button for soft reset
+- Auto-syncs with `nc-step-control`
+- Uses current step size and feed rate
+
+**Styling:**
+
+```css
+/* Standard styling */
+nc-jog-control {
+  display: block;
+  width: 100%;
+}
+```
+
+**Events emitted:**
+
+```javascript
+// Listen for soft reset
+window.addEventListener('nc:soft-reset', () => {
+  console.log('Soft reset triggered from jog center button');
+});
+```
+
+**Complete example with both components:**
+
+```javascript
+ctx.showDialog('Probe Tool', `
+  <style>
+    .probe-container {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      align-items: center;
+    }
+
+    nc-step-control {
+      max-width: 400px;
+    }
+
+    nc-jog-control {
+      max-width: 300px;
+    }
+  </style>
+
+  <div class="probe-container">
+    <h3>Manual Positioning</h3>
+
+    <!-- Step and feed rate controls -->
+    <nc-step-control></nc-step-control>
+
+    <!-- Jog controls (auto-syncs with step control) -->
+    <nc-jog-control></nc-jog-control>
+
+    <button onclick="startProbe()">Start Probe</button>
+  </div>
+
+  <script>
+    // Listen for step changes
+    window.addEventListener('nc:step-changed', (e) => {
+      console.log('User selected step:', e.detail.step);
+    });
+
+    // Listen for feed rate changes
+    window.addEventListener('nc:feed-rate-changed', (e) => {
+      console.log('User selected feed rate:', e.detail.feedRate);
+    });
+
+    function startProbe() {
+      window.postMessage({
+        type: 'plugin-message',
+        data: { event: 'start-probe' }
+      }, '*');
+    }
+  </script>
+`);
+```
+
+**How they work together:**
+
+1. User changes step size in `nc-step-control`
+2. `nc:step-changed` event is dispatched
+3. `nc-jog-control` listens and updates its step size automatically
+4. Feed rate is also auto-adjusted based on step size
+5. All instances across the app stay in sync
+
+**Default feed rates per step:**
+
+- **0.1mm**: 500 mm/min (options: 300, 400, 500, 700, 1000)
+- **1mm**: 3000 mm/min (options: 1000, 2000, 3000, 4000, 5000)
+- **10mm**: 8000 mm/min (options: 6000, 7000, 8000, 9000, 10000)
+
 ---
 
 ## Real-Time Data Access
