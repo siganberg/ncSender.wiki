@@ -1,38 +1,52 @@
 # ncSender Plugin Development Guide
 
-Complete guide for developing plugins for ncSender CNC controller software.
+Complete and up-to-date guide for developing plugins for ncSender CNC controller software.
 
 ---
 
 ## Table of Contents
 
-- [Getting Started](#getting-started)
+- [Overview](#overview)
 - [Plugin Structure](#plugin-structure)
-- [Plugin Context API](#plugin-context-api)
+- [Manifest Fields](#manifest-fields)
+- [Plugin Lifecycle](#plugin-lifecycle)
+- [Context API](#context-api)
+- [Command Processing](#command-processing)
 - [Event System](#event-system)
-- [WebSocket Events](#websocket-events)
 - [Settings Management](#settings-management)
 - [UI Integration](#ui-integration)
-- [Tool Menu](#tool-menu)
-- [REST API](#rest-api)
+- [Real-Time Data Access](#real-time-data-access)
+- [Distribution](#distribution)
 - [Examples](#examples)
 - [Best Practices](#best-practices)
 
 ---
 
-## Getting Started
+## Overview
 
 ### What is a Plugin?
 
-An ncSender plugin is a JavaScript module that can:
-- Hook into G-code job lifecycle events
-- Modify G-code before it's sent to the controller
-- Add custom tools to the Tools menu
-- Provide configuration UIs
-- Send commands to the CNC controller
-- Listen to real-time controller events
+An ncSender plugin is a JavaScript module that extends the CNC controller software. Plugins can:
 
-### Plugin Installation Location
+- **Intercept and modify commands** before they're sent to the controller
+- **Inject additional commands** into the command stream
+- **React to events** like job start, job end, and controller messages
+- **Provide configuration UIs** for user settings
+- **Add custom tools** to the Tools menu
+- **Display interactive dialogs** to users
+- **Access real-time machine state** and controller data
+
+### Plugin Categories
+
+Plugins are organized by category:
+
+- `utility` - General utilities (multiple can be enabled)
+- `tool-changer` - Tool changer workflows (only one can be enabled at a time)
+- `custom` - Custom tools and extensions
+
+**Exclusive Categories**: Categories like `tool-changer` only allow one plugin to be enabled at a time. When you enable a plugin in an exclusive category, other plugins in that category are automatically disabled.
+
+### Installation Locations
 
 Plugins are installed in platform-specific directories:
 
@@ -40,35 +54,48 @@ Plugins are installed in platform-specific directories:
 - **Linux**: `~/.config/ncSender/plugins/`
 - **Windows**: `%APPDATA%\ncSender\plugins\`
 
-### Minimum Plugin Structure
-
-```
-~/.ncSender/plugins/com.example.myplugin/
-├── manifest.json    # Plugin metadata (required)
-└── index.js         # Plugin code (required)
-```
+**Plugin settings** are stored separately in `plugin-config/` to prevent data loss during reinstallation.
 
 ---
 
 ## Plugin Structure
 
+### Minimum Required Files
+
+```
+plugins/com.yourname.pluginname/
+├── manifest.json    # Plugin metadata (required)
+└── index.js         # Plugin code (required)
+```
+
+### Optional Files
+
+```
+plugins/com.yourname.pluginname/
+├── manifest.json
+├── index.js
+├── icon.png         # Plugin icon
+└── README.md        # Documentation
+```
+
 ### manifest.json
 
-Every plugin requires a `manifest.json` file:
+Every plugin requires a `manifest.json` file with the following structure:
 
 ```json
 {
-  "id": "com.example.myplugin",
-  "name": "My Plugin",
+  "id": "com.yourname.pluginname",
+  "name": "Plugin Name",
   "version": "1.0.0",
+  "minAppVersion": "0.3.11",
   "entry": "index.js",
   "author": "Your Name",
-  "description": "What this plugin does",
-  "icon": "icon.svg",
+  "description": "Brief description of plugin functionality",
+  "category": "utility",
+  "priority": 50,
+  "icon": "icon.png",
   "events": [
-    "onBeforeJobStart",
-    "onBeforeGcodeLine",
-    "onAfterGcodeLine",
+    "onBeforeCommand",
     "onAfterJobEnd",
     "message"
   ],
@@ -76,60 +103,114 @@ Every plugin requires a `manifest.json` file:
 }
 ```
 
-#### Required Fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `id` | string | Unique identifier (reverse domain notation recommended) |
-| `name` | string | Display name shown in UI |
-| `version` | string | Semantic version (e.g., "1.0.0") |
-| `entry` | string | Entry point JavaScript file (typically "index.js") |
-
-#### Optional Fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `author` | string | Plugin author name |
-| `description` | string | Brief description of plugin functionality |
-| `icon` | string | Path to icon file (SVG, PNG, JPG) |
-| `events` | array | List of events this plugin handles |
-| `permissions` | array | Required permissions (e.g., "gcode.modify") |
-
 ### index.js
 
-The entry point file must export two functions:
+The entry point file must export `onLoad` and optionally `onUnload`:
 
 ```javascript
 /**
- * Called when plugin loads
+ * Called when the plugin loads
  * @param {Object} ctx - Plugin context object
  */
 export function onLoad(ctx) {
   ctx.log('Plugin loaded');
 
-  // Register event handlers, tool menu items, etc.
+  // Register event handlers
+  ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+    // Modify commands
+    return commands;
+  });
+
+  // Register tool menu items
+  ctx.registerToolMenu('My Tool', async () => {
+    ctx.showDialog('My Tool', '<p>Hello!</p>');
+  });
 }
 
 /**
- * Called when plugin unloads
+ * Called when the plugin unloads
  */
 export function onUnload() {
   console.log('Plugin unloaded');
-
   // Clean up resources
 }
 ```
 
 ---
 
-## Plugin Context API
+## Manifest Fields
 
-The `ctx` object passed to `onLoad()` provides access to all plugin functionality.
+### Required Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | string | Unique identifier (reverse domain notation: `com.yourname.pluginname`) |
+| `name` | string | Display name shown in UI |
+| `version` | string | Semantic version (e.g., "1.0.0") |
+| `entry` | string | Entry point JavaScript file (typically "index.js") |
+| `category` | string | Plugin category: `utility`, `tool-changer`, `custom` |
+
+### Optional Fields
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `minAppVersion` | string | Minimum ncSender version required (e.g., "0.3.11") |
+| `author` | string | Plugin author name |
+| `description` | string | Brief description of functionality |
+| `priority` | number | Execution priority (higher executes first, default: 0) |
+| `icon` | string | Path to icon file (PNG or SVG) relative to plugin directory |
+| `events` | array | List of events this plugin handles |
+| `permissions` | array | Required permissions (e.g., "gcode.modify") |
+
+### Priority and Execution Order
+
+Plugins with **higher priority values execute first**:
+
+- **Priority 100**: Executes first
+- **Priority 50**: Executes second
+- **Priority 0 or undefined**: Executes last
+
+**Example use case**: An AutoDustBoot plugin with `priority: 100` injects commands before a tool changer plugin with `priority: 50`.
+
+---
+
+## Plugin Lifecycle
+
+### Loading
+
+1. ncSender reads enabled plugins from the registry (`plugins.json`)
+2. Loads each plugin's `manifest.json`
+3. Validates required fields
+4. Imports the plugin module (`index.js`)
+5. Creates a plugin context with API access
+6. Calls `onLoad(ctx)` with the context
+
+### Unloading
+
+1. Calls `onUnload()` if defined
+2. Unregisters all event handlers
+3. Removes tool menu items
+4. Removes configuration UI
+5. Clears plugin from memory
+
+### Reloading
+
+During development, you can reload a plugin without restarting ncSender:
+
+1. Plugin is unloaded (cleanup)
+2. Module is re-imported with cache-busting timestamp
+3. Plugin is loaded again with fresh code
+
+---
+
+## Context API
+
+The `ctx` object passed to `onLoad()` provides all plugin functionality.
 
 ### Properties
 
 ```javascript
-ctx.pluginId        // string: Your plugin's unique ID
+ctx.pluginId        // string: Your plugin's ID
 ctx.manifest        // object: Your plugin's manifest.json data
 ```
 
@@ -138,69 +219,264 @@ ctx.manifest        // object: Your plugin's manifest.json data
 ```javascript
 ctx.log(...args)
 // Logs with [PLUGIN:pluginId] prefix
-// Example: ctx.log('Hello', { foo: 'bar' });
-// Output: [timestamp] [PLUGIN:com.example.plugin] Hello { foo: 'bar' }
+// Example: ctx.log('Processing command', { tool: 1 });
+// Output: [2025-01-15T10:30:00.000Z] [PLUGIN:com.example.plugin] Processing command { tool: 1 }
 ```
 
-### Sending G-code Commands
+### Settings
 
 ```javascript
-await ctx.sendGcode(gcode, options)
+// Get plugin settings (returns {} if not set)
+const settings = ctx.getSettings();
+
+// Save plugin settings (merged with existing)
+ctx.setSettings({ enabled: true, threshold: 100 });
+
+// Get application settings
+const appSettings = ctx.getAppSettings();
+const unitsPreference = appSettings.unitsPreference; // 'metric' or 'imperial'
 ```
 
-Sends G-code commands to the CNC controller.
+### Machine State
 
-**Parameters:**
-- `gcode` (string): The G-code command(s) to send
-- `options` (object, optional):
-  - `commandId` (string): Unique identifier for this command
-  - `displayCommand` (string): Human-readable name for UI
-  - `meta` (object): Additional metadata
-    - `sourceId` (string): Track command source (**Auto-generated if not provided**)
-    - `autoInjected` (boolean): Mark as auto-injected
-    - `jobControl` (boolean): Mark as job control command
-    - And more...
-
-**Returns:** Promise that resolves with controller response
-
-**Automatic sourceId:**
-- If you don't provide a `sourceId`, it will be automatically set to `plugin:<pluginId>`
-- Example: For plugin `com.example.myplugin`, sourceId becomes `plugin:com.example.myplugin`
-- This allows filtering and tracking plugin-generated commands in the console and logs
-
-**Example:**
 ```javascript
-// Simple usage - sourceId automatically set to 'plugin:com.example.myplugin'
-await ctx.sendGcode('G28');
-
-// With display command
-await ctx.sendGcode('G28', {
-  displayCommand: 'Home All Axes'
-});
-
-// With custom sourceId (overrides auto-generated one)
-await ctx.sendGcode('G28', {
-  displayCommand: 'Home All Axes',
-  meta: {
-    sourceId: 'custom-name',  // Optional: override default
-    autoInjected: true
-  }
-});
+// Get current machine state
+const state = ctx.getMachineState();
+if (state) {
+  const { x, y, z } = state.machineCoordinates;
+  const controllerState = state.controllerState; // 'Idle', 'Run', 'Hold', 'Alarm'
+}
 ```
 
 ### Broadcasting Events
 
 ```javascript
-ctx.broadcast(eventName, data)
+// Broadcast custom event to all connected clients
+ctx.broadcast('plugin:custom-event', { status: 'processing', progress: 50 });
+
+// Emit event with plugin ID prefix
+ctx.emitToClient('status-update', { percent: 75 });
+// Clients receive: 'plugin:com.example.plugin:status-update'
 ```
 
-Broadcasts custom events to all connected WebSocket clients.
+### Event Registration
 
-**Example:**
 ```javascript
-ctx.broadcast('plugin:status-update', {
-  status: 'processing',
-  progress: 50
+// Register event handler
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  // Handle event
+  return commands;
+});
+
+// Register WebSocket event handler
+ctx.onWebSocketEvent('cnc-data', (data) => {
+  ctx.log('Received from controller:', data);
+});
+```
+
+### UI Methods
+
+```javascript
+// Show dialog to users
+ctx.showDialog(title, htmlContent, options);
+
+// Register tool menu item
+ctx.registerToolMenu(label, callback, options);
+
+// Register configuration UI
+ctx.registerConfigUI(htmlContent);
+```
+
+### Utilities
+
+```javascript
+// Parse M6 tool change commands
+const parsed = ctx.utils.parseM6Command('M6 T1');
+// Returns: { matched: true, toolNumber: 1, originalCommand: 'M6 T1' }
+```
+
+---
+
+## Command Processing
+
+### How Command Processing Works
+
+Plugins do NOT send commands directly. Instead, they **intercept, modify, insert, and append** commands in the command stream.
+
+When a command is sent to the controller:
+
+1. Command is formatted as a command array with metadata
+2. Plugins are sorted by priority (highest first)
+3. Each plugin's `onBeforeCommand` handler receives the command array
+4. Plugin can:
+   - **Modify** existing commands
+   - **Insert** commands before/after the original
+   - **Append** new commands to the array
+   - **Mark commands as silent** to hide from terminal
+5. Modified array is passed to the next plugin
+6. Final array is sent to the controller
+
+### Command Array Structure
+
+Commands are passed as an array of command objects:
+
+```javascript
+[
+  {
+    command: "G0 X10 Y20",        // The G-code command string
+    isOriginal: true,              // True for the original command
+    displayCommand: null,          // Optional display name for UI
+    meta: {                        // Command metadata
+      silent: false,               // Hide from terminal if true
+      source: 'client'             // 'client', 'job', 'macro', 'plugin'
+    },
+    commandId: "unique-id"         // Optional unique identifier
+  }
+]
+```
+
+### onBeforeCommand Handler
+
+**Signature:**
+
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  // commands: Array of command objects
+  // context: Command context (sourceId, lineNumber, etc.)
+
+  // Must return the command array (modified or unchanged)
+  return commands;
+});
+```
+
+**Context object:**
+
+```javascript
+{
+  sourceId: 'client',      // 'client', 'job', 'macro', 'plugin'
+  lineNumber: 42,          // Line number in G-code file (if from job)
+  meta: { /* ... */ },     // Additional metadata
+  commandId: 'unique-id'   // Command identifier
+}
+```
+
+### Modifying Commands
+
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  // Find original command
+  const originalIndex = commands.findIndex(cmd => cmd.isOriginal);
+
+  if (originalIndex !== -1) {
+    const original = commands[originalIndex];
+
+    // Check if it's an M6 tool change
+    const parsed = ctx.utils.parseM6Command(original.command);
+    if (parsed.matched) {
+      ctx.log('Tool change detected:', parsed.toolNumber);
+
+      // Modify the command (e.g., add comment)
+      original.command = `${original.command} ; Tool ${parsed.toolNumber}`;
+    }
+  }
+
+  return commands;
+});
+```
+
+### Inserting Commands Before
+
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  // Find M6 command
+  const m6Index = commands.findIndex(cmd => {
+    const parsed = ctx.utils.parseM6Command(cmd.command);
+    return cmd.isOriginal && parsed.matched;
+  });
+
+  if (m6Index !== -1) {
+    // Insert retract command before M6
+    const retractCmd = {
+      command: 'M9',                // Retract dust boot
+      displayCommand: null,
+      meta: { silent: true }        // Hide from terminal
+    };
+
+    commands.splice(m6Index, 0, retractCmd);
+  }
+
+  return commands;
+});
+```
+
+### Appending Commands After
+
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  // Find G28 home command
+  const homeIndex = commands.findIndex(cmd =>
+    cmd.isOriginal && cmd.command.trim().toUpperCase().startsWith('$H')
+  );
+
+  if (homeIndex !== -1) {
+    // Append expand command after home
+    const expandCmd = {
+      command: 'M8\nG4 P1',         // Multi-line command: expand + delay
+      displayCommand: null,
+      meta: { silent: false }        // Show in terminal
+    };
+
+    commands.splice(homeIndex + 1, 0, expandCmd);
+  }
+
+  return commands;
+});
+```
+
+### Multi-Line Commands
+
+You can inject multiple commands as a single command object using newlines:
+
+```javascript
+const sequence = {
+  command: 'M8\nG4 P1\nG0 Z5',     // Expand, delay 1s, move Z to safe height
+  displayCommand: 'Expand Dust Boot Sequence',
+  meta: { silent: false }
+};
+
+commands.push(sequence);
+```
+
+### Silent Commands
+
+Use `meta.silent` to execute commands without showing in the terminal:
+
+```javascript
+{
+  command: 'M8\nM9',
+  displayCommand: null,
+  meta: { silent: true }    // Won't appear in terminal
+}
+```
+
+### Command Context
+
+The `context` parameter provides information about the command source:
+
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  if (context.sourceId === 'job') {
+    // Command is from a running G-code job
+    ctx.log('Processing job command at line', context.lineNumber);
+  } else if (context.sourceId === 'client') {
+    // Command is from user clicking a button or typing
+    ctx.log('Processing client command');
+  } else if (context.sourceId === 'macro') {
+    // Command is from a macro
+    ctx.log('Processing macro command');
+  }
+
+  return commands;
 });
 ```
 
@@ -208,696 +484,199 @@ ctx.broadcast('plugin:status-update', {
 
 ## Event System
 
-Plugins can register handlers for job lifecycle events.
-
-### Registering Event Handlers
-
-```javascript
-ctx.registerEventHandler(eventName, handler)
-```
-
 ### Available Events
 
-#### onBeforeJobStart
+| Event | Description | Parameters |
+|-------|-------------|------------|
+| `onBeforeCommand` | Before command sent to controller | `(commands, context)` |
+| `onAfterJobEnd` | After job ends | `(context)` |
+| `message` | Message from plugin dialog | `(data)` |
+| `ws:cnc-data` | Real-time CNC data | `(data)` |
+| `ws:cnc-system-message` | CNC system messages/alarms | `(message)` |
 
-Called before a G-code job starts. Can modify the entire G-code content.
+### onBeforeCommand
 
-```javascript
-ctx.registerEventHandler('onBeforeJobStart', async (gcode, context) => {
-  ctx.log('Job starting:', context.filename);
-
-  // Optionally modify G-code
-  const modifiedGcode = '(Modified by plugin)\n' + gcode;
-
-  return modifiedGcode; // Return modified or original
-});
-```
-
-**Context object:**
-```javascript
-{
-  filename: "file.gcode",           // Basename of file
-  filePath: "/path/to/file.gcode",  // Full path
-  sourceId: "gcode-runner"          // Source identifier
-}
-```
-
-#### onBeforeGcodeLine
-
-Called before each G-code line is sent to the controller. Can modify individual lines.
+Intercept and modify commands before they're sent to the controller.
 
 ```javascript
-ctx.registerEventHandler('onBeforeGcodeLine', async (line, context) => {
-  // Modify line or inject commands
-  if (line.includes('M6')) {
-    await ctx.sendGcode('M7', { displayCommand: 'Enable coolant' });
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  const settings = ctx.getSettings();
+
+  // Find original command
+  for (let i = 0; i < commands.length; i++) {
+    const cmd = commands[i];
+
+    if (cmd.isOriginal && cmd.command.includes('M6')) {
+      ctx.log('Tool change detected');
+
+      // Insert command before
+      commands.splice(i, 0, {
+        command: 'M9',
+        meta: { silent: true }
+      });
+
+      break;
+    }
   }
 
-  return line; // Return modified or original line
+  return commands;
 });
 ```
 
-**Context object:**
-```javascript
-{
-  lineNumber: 42,        // 1-indexed line number
-  filename: "file.gcode",
-  sourceId: "gcode-runner"
-}
-```
+**Must return the command array** (modified or unchanged).
 
-#### onAfterGcodeLine
+### onAfterJobEnd
 
-Called after each line completes. Cannot modify line, but can react to responses.
-
-```javascript
-ctx.registerEventHandler('onAfterGcodeLine', async (line, response, context) => {
-  ctx.log(`Line ${context.lineNumber} completed:`, response);
-});
-```
-
-**Parameters:**
-- `line` (string): The G-code line that was sent
-- `response` (object): Controller response
-- `context` (object): Same as onBeforeGcodeLine
-
-#### onAfterJobEnd
-
-Called when job ends (for any reason).
+Called when a G-code job completes, is stopped, or encounters an error.
 
 ```javascript
 ctx.registerEventHandler('onAfterJobEnd', async (context) => {
   ctx.log(`Job ended: ${context.reason}`);
 
-  if (context.reason === 'error') {
-    ctx.log('Error:', context.error);
+  if (context.reason === 'completed') {
+    ctx.log('Job completed successfully');
+  } else if (context.reason === 'stopped') {
+    ctx.log('Job was stopped by user');
+  } else if (context.reason === 'error') {
+    ctx.log('Job failed:', context.error);
   }
+
+  // Clean up plugin state
+  // Reset flags, clear buffers, etc.
 });
 ```
 
 **Context object:**
+
 ```javascript
 {
   filename: "file.gcode",
-  totalLines: 1234,       // Total lines processed
-  sourceId: "gcode-runner",
-  reason: "completed",    // 'completed', 'stopped', or 'error'
-  error: Error           // Only present if reason === 'error'
+  totalLines: 1234,
+  sourceId: "job",
+  reason: "completed",    // 'completed', 'stopped', 'error'
+  error: Error           // Only if reason === 'error'
 }
 ```
 
-#### message
+### message
 
-Called when plugin dialogs send messages to the server-side plugin. This enables bidirectional communication between dialog UI and plugin backend.
+Receive messages from plugin dialogs (bidirectional communication).
 
 ```javascript
 ctx.registerEventHandler('message', async (data) => {
   if (!data) return;
 
-  // Handle different message types
-  if (data.event === 'custom-action') {
-    ctx.log('Custom action triggered:', data.payload);
+  if (data.event === 'start-probe') {
+    ctx.log('Starting probe sequence');
 
-    // Process the action
-    const result = await performCustomAction(data.payload);
+    // Send G-code via REST API
+    const appSettings = ctx.getAppSettings();
+    const port = appSettings.senderPort || 8090;
 
-    // Optionally broadcast result back to clients
-    ctx.broadcast('plugin:action-complete', result);
+    const response = await fetch(`http://localhost:${port}/api/send-command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        command: 'G38.5 G91 Z50 F200',
+        meta: { source: 'plugin-probe' }
+      })
+    });
 
-    return { success: true, result };
+    return { success: response.ok };
   }
 
-  if (data.event === 'get-data') {
-    const settings = ctx.getSettings();
-    return { success: true, data: settings };
-  }
-});
-```
-
-**Message flow:**
-1. Dialog JavaScript sends: `window.postMessage({type: 'plugin-message', data: {...}}, '*')`
-2. PluginDialog component intercepts and forwards to WebSocket
-3. Server-side plugin receives via 'message' event handler
-4. Plugin can return data or broadcast events back to clients
-
-**Data parameter:**
-```javascript
-{
-  event: "custom-action",     // Event identifier
-  payload: { /* ... */ }      // Event-specific data
-}
-```
-
-**Example: Sending commands from dialog**
-```javascript
-// In dialog <script> tag:
-window.postMessage({
-  type: 'plugin-message',
-  data: {
-    event: 'send-gcode',
-    payload: { command: 'G28' }
-  }
-}, '*');
-
-// In plugin's onLoad():
-ctx.registerEventHandler('message', async (data) => {
-  if (data.event === 'send-gcode') {
-    await ctx.sendGcode(data.payload.command);
+  if (data.event === 'save-settings') {
+    ctx.setSettings(data.payload);
     return { success: true };
   }
 });
 ```
 
-### Event Processing
-
-- **onBeforeJobStart** and **onBeforeGcodeLine**: Events are chained - each plugin's handler receives the output of the previous plugin
-- **onAfterGcodeLine** and **onAfterJobEnd**: All handlers run in parallel
-- Errors in handlers are caught and logged but don't break other plugins
-
----
-
-## WebSocket Events
-
-Plugins can listen to real-time events from the CNC controller.
-
-### Registering WebSocket Event Handlers
+**Dialogs send messages using:**
 
 ```javascript
-ctx.onWebSocketEvent(eventName, handler)
+// In dialog <script> tag:
+window.postMessage({
+  type: 'plugin-message',
+  data: {
+    event: 'start-probe',
+    payload: { distance: 50 }
+  }
+}, '*');
 ```
 
-### Available WebSocket Events
+### WebSocket Events
 
-| Event | Description | Data |
-|-------|-------------|------|
-| `ws:cnc-data` | Raw data from CNC controller | String data from controller |
-| `ws:cnc-system-message` | System messages, alarms, errors | Message object |
-| `ws:cnc-response` | Responses to commands | Response data object |
+Listen to real-time events from the CNC controller:
 
-**Example:**
 ```javascript
-ctx.onWebSocketEvent('ws:cnc-data', (data) => {
-  ctx.log('Received from controller:', data);
+// Raw CNC data
+ctx.onWebSocketEvent('cnc-data', (data) => {
+  ctx.log('Received:', data);
+
+  if (typeof data === 'string' && data.includes('PARAM:5063')) {
+    ctx.log('Probe completed');
+  }
 });
 
-ctx.onWebSocketEvent('ws:cnc-system-message', (message) => {
+// System messages and alarms
+ctx.onWebSocketEvent('cnc-system-message', (message) => {
   if (message.type === 'alarm') {
     ctx.log('ALARM:', message.code);
   }
 });
 ```
 
-### Custom Events to Clients
-
-```javascript
-ctx.emitToClient(eventName, data)
-```
-
-Emits custom events to all clients. Event name becomes: `plugin:{pluginId}:{eventName}`
-
-**Example:**
-```javascript
-ctx.emitToClient('progress-update', { percent: 75 });
-// Clients receive event: 'plugin:com.example.myplugin:progress-update'
-```
-
 ---
 
 ## Settings Management
 
-Plugins can store and retrieve persistent settings.
+### Plugin Settings
 
-### Get Plugin Settings
-
-```javascript
-const settings = ctx.getSettings()
-```
-
-Returns plugin settings from `config.json`. Returns empty object `{}` if not yet set.
-
-### Save Plugin Settings
+Settings are automatically persisted to `plugin-config/{pluginId}/config.json`.
 
 ```javascript
-ctx.setSettings(settings)
+// Get settings (returns {} if none exist)
+const settings = ctx.getSettings();
+const enabled = settings.enabled ?? true;  // Default value
+const threshold = settings.threshold ?? 100;
+
+// Save settings (merged with existing)
+ctx.setSettings({
+  enabled: false,
+  threshold: 200
+});
 ```
 
-Saves settings to plugin's `config.json` file. Settings are **merged** with existing settings.
-
-**Example:**
-```javascript
-export function onLoad(ctx) {
-  // Get saved settings with defaults
-  const settings = ctx.getSettings();
-  const enableFeature = settings.enableFeature ?? true;
-  const threshold = settings.threshold ?? 100;
-
-  // Save new settings
-  ctx.setSettings({
-    enableFeature: false,
-    threshold: 200
-  });
-}
-```
-
-**Settings location:** `~/.ncSender/plugins/{pluginId}/config.json`
-
-### Get App Settings
+**Settings are merged**, not replaced:
 
 ```javascript
-const appSettings = ctx.getAppSettings()
+// Existing: { a: 1, b: 2 }
+ctx.setSettings({ b: 3, c: 4 });
+// Result: { a: 1, b: 3, c: 4 }
 ```
 
-Returns global ncSender application settings.
+### Application Settings
 
-**Common settings:**
-```javascript
-{
-  unitsPreference: 'metric',  // or 'imperial'
-  numberOfTools: 6,
-  pauseBeforeStop: 1000,      // milliseconds
-  lastAlarmCode: 9            // if alarm occurred
-  // ... other ncSender configuration
-}
-```
+Access global ncSender settings:
 
-**Example:**
 ```javascript
 const appSettings = ctx.getAppSettings();
-const isMetric = appSettings.unitsPreference === 'metric';
-const unit = isMetric ? 'mm' : 'in';
 
-ctx.log(`Using ${unit} units`);
+// Common settings:
+const unitsPreference = appSettings.unitsPreference;  // 'metric' or 'imperial'
+const senderPort = appSettings.senderPort;           // REST API port (usually 8090)
+const toolCount = appSettings.tool?.count;           // Number of tools
 ```
 
 ---
 
 ## UI Integration
 
-### Dialogs
-
-Display custom HTML dialogs to users.
-
-```javascript
-ctx.showDialog(title, htmlContent, options)
-```
-
-**Parameters:**
-- `title` (string): Dialog title
-- `htmlContent` (string): HTML content (can include CSS and JavaScript)
-- `options` (object, optional): Currently unused
-
-**Example:**
-```javascript
-ctx.showDialog('Hello', `
-  <style>
-    .my-content { padding: 20px; }
-    button { padding: 10px 20px; }
-  </style>
-  <div class="my-content">
-    <h2>Welcome!</h2>
-    <p>This is a custom dialog.</p>
-    <button onclick="alert('Clicked!')">Click Me</button>
-  </div>
-`);
-```
-
-### Dialog with Form
-
-```javascript
-ctx.showDialog('Settings', `
-  <style>
-    .form-group { margin: 15px 0; }
-    label { display: block; margin-bottom: 5px; font-weight: bold; }
-    input, textarea {
-      width: 100%;
-      padding: 8px;
-      border: 1px solid var(--color-border);
-      background: var(--color-surface);
-      color: var(--color-text-primary);
-    }
-  </style>
-
-  <div class="form-group">
-    <label>Setting Name:</label>
-    <input type="text" id="settingName" value="Default">
-  </div>
-
-  <div class="form-group">
-    <label>Description:</label>
-    <textarea id="description" rows="4"></textarea>
-  </div>
-
-  <button onclick="saveSettings()">Save</button>
-
-  <script>
-    async function saveSettings() {
-      const settings = {
-        name: document.getElementById('settingName').value,
-        description: document.getElementById('description').value
-      };
-
-      await fetch('/api/plugins/com.example.myplugin/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings)
-      });
-
-      alert('Settings saved!');
-      window.postMessage({type: 'close-plugin-dialog'}, '*');
-    }
-  </script>
-`);
-```
-
-### Available CSS Variables for Theming
-
-Use these CSS custom properties in your dialog HTML for consistent theming:
-
-```css
---color-bg               /* Background color */
---color-surface          /* Surface/card background */
---color-surface-muted    /* Muted surface color */
---color-text-primary     /* Primary text color */
---color-text-secondary   /* Secondary text color */
---color-border           /* Border color */
---color-accent           /* Accent/highlight color */
---gap-xs                 /* 8px spacing */
---gap-sm                 /* 16px spacing */
---gap-md                 /* 24px spacing */
---gap-lg                 /* 32px spacing */
---radius-small           /* Small border radius */
---radius-medium          /* Medium border radius */
-```
-
-### Closing Dialogs
-
-```javascript
-// From within dialog JavaScript:
-window.postMessage({type: 'close-plugin-dialog'}, '*');
-```
-
-### Dialog Communication with Server-Side Handlers
-
-Plugin dialogs can communicate bidirectionally with server-side plugin handlers using the message passing API.
-
-#### Sending Messages from Dialog to Server
-
-From within your dialog's JavaScript, send messages to your server-side plugin handler:
-
-```javascript
-// Send message to server-side plugin
-window.postMessage({
-  type: 'plugin-message',
-  data: {
-    event: 'custom-event',
-    payload: { foo: 'bar' }
-  }
-}, '*');
-```
-
-The message flow:
-1. Dialog JavaScript calls `window.postMessage()`
-2. PluginDialog component intercepts the message
-3. Message is forwarded via WebSocket as `plugin:{pluginId}:message`
-4. Server-side plugin handler receives the message
-
-#### Registering Server-Side Message Handler
-
-In your plugin's `onLoad()` function, register a handler for the 'message' event:
-
-```javascript
-export function onLoad(ctx) {
-  ctx.registerEventHandler('message', async (data) => {
-    if (!data) return;
-
-    if (data.event === 'custom-event') {
-      ctx.log('Received custom event:', data.payload);
-
-      // Process the request
-      const result = await doSomething(data.payload);
-
-      // Optionally broadcast response back to clients
-      ctx.broadcast('plugin:custom-response', result);
-
-      return { success: true, result };
-    }
-  });
-}
-```
-
-#### Complete Bidirectional Communication Example
-
-```javascript
-export function onLoad(ctx) {
-  // Register server-side message handler
-  ctx.registerEventHandler('message', async (data) => {
-    if (data.event === 'auto-calibrate') {
-      ctx.log('Auto-calibrate triggered');
-
-      const settings = ctx.getSettings();
-      const appSettings = ctx.getAppSettings();
-      const port = appSettings.senderPort || 8090;
-
-      // Send G-code command
-      try {
-        const response = await fetch(`http://localhost:${port}/api/send-command`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            command: 'G38.5 G91 Z50 F200\n$#=5063',
-            meta: { source: 'plugin-auto-calibrate' }
-          })
-        });
-
-        if (!response.ok) {
-          throw new Error('Command failed');
-        }
-
-        ctx.log('Auto-calibrate command sent successfully');
-        return { success: true };
-      } catch (error) {
-        ctx.log('Auto-calibrate failed:', error);
-        return { success: false, error: error.message };
-      }
-    }
-  });
-
-  // Show dialog with communication
-  ctx.registerToolMenu('Auto Calibrate', async () => {
-    ctx.showDialog('Auto Calibrate', `
-      <button id="calibrate-btn">Start Auto Calibrate</button>
-      <div id="status"></div>
-
-      <script>
-        document.getElementById('calibrate-btn').addEventListener('click', () => {
-          // Send message to server-side handler
-          window.postMessage({
-            type: 'plugin-message',
-            data: {
-              event: 'auto-calibrate',
-              payload: {}
-            }
-          }, '*');
-
-          document.getElementById('status').textContent = 'Calibrating...';
-        });
-      </script>
-    `);
-  });
-}
-```
-
-### Receiving Real-Time CNC Data in Dialogs
-
-Plugin dialogs can receive real-time data from the CNC controller via postMessage events.
-
-#### Listening for CNC Data
-
-The PluginDialog component automatically forwards all `cnc-data` events to plugin dialogs. Listen for these events in your dialog JavaScript:
-
-```javascript
-// In dialog <script> tag
-window.addEventListener('message', (event) => {
-  if (!event.data || event.data.type !== 'cnc-data') return;
-
-  const cncData = event.data.data;
-  console.log('Received CNC data:', cncData);
-
-  // Process CNC data (it's a string from the controller)
-  if (typeof cncData === 'string') {
-    // Parse probe results
-    if (cncData.includes('PARAM:5063')) {
-      console.log('Probe completed, Z value updated');
-      // React to probe completion
-    }
-
-    // Parse other CNC messages
-    if (cncData.includes('ok')) {
-      console.log('Command completed');
-    }
-  }
-});
-```
-
-#### Example: Auto-Calculating Zones from Probe Data
-
-```javascript
-ctx.showDialog('Probe & Calculate', `
-  <div>
-    <button id="probe-btn">Start Probe</button>
-    <p>Zone 1: <input id="zone1" type="text" readonly></p>
-    <p>Zone 2: <input id="zone2" type="text" readonly></p>
-  </div>
-
-  <script>
-    // Listen for CNC data
-    window.addEventListener('message', (event) => {
-      if (!event.data || event.data.type !== 'cnc-data') return;
-
-      const cncData = event.data.data;
-
-      // When probe completes, PARAM:5063 is sent
-      if (typeof cncData === 'string' && cncData.includes('PARAM:5063')) {
-        // Get current machine Z from server state
-        const axisZ = document.getElementById('axis-z');
-        const machineZ = parseFloat(axisZ.textContent);
-
-        if (isFinite(machineZ)) {
-          // Calculate zones based on probe result
-          const zone1 = machineZ - 3;
-          const zone2 = machineZ + 2;
-
-          document.getElementById('zone1').value = zone1.toFixed(3);
-          document.getElementById('zone2').value = zone2.toFixed(3);
-
-          console.log('Zones calculated:', { zone1, zone2 });
-        }
-      }
-    });
-
-    // Send probe command
-    document.getElementById('probe-btn').addEventListener('click', () => {
-      window.postMessage({
-        type: 'plugin-message',
-        data: {
-          event: 'start-probe',
-          payload: {}
-        }
-      }, '*');
-    });
-  </script>
-`);
-```
-
-### Accessing Server State in Dialogs
-
-Plugin dialogs receive initial server state when opened and continuous updates as state changes.
-
-#### Initial Server State
-
-When a dialog opens, it automatically receives the current server state:
-
-```javascript
-// In dialog <script> tag
-window.addEventListener('message', (event) => {
-  if (!event.data || event.data.type !== 'server-state-update') return;
-
-  const state = event.data.state;
-  console.log('Server state:', state);
-
-  // Access machine coordinates
-  if (state.machineCoordinates) {
-    const { x, y, z } = state.machineCoordinates;
-    console.log('Machine position:', x, y, z);
-  }
-
-  // Access work coordinates
-  if (state.workCoordinates) {
-    const { x, y, z } = state.workCoordinates;
-    console.log('Work position:', x, y, z);
-  }
-
-  // Check connection status
-  if (state.connectionStatus) {
-    console.log('Connected:', state.connectionStatus.connected);
-  }
-});
-```
-
-#### Displaying Live Machine Coordinates
-
-```javascript
-ctx.showDialog('Live Position', `
-  <div>
-    <h3>Machine Position</h3>
-    <p>X: <span id="axis-x">0.000</span></p>
-    <p>Y: <span id="axis-y">0.000</span></p>
-    <p>Z: <span id="axis-z">0.000</span></p>
-  </div>
-
-  <script>
-    // Update display from server state
-    function updateAxisDisplay(coords) {
-      if (!coords) return;
-
-      const axisX = document.getElementById('axis-x');
-      const axisY = document.getElementById('axis-y');
-      const axisZ = document.getElementById('axis-z');
-
-      if (axisX && coords.x !== undefined) {
-        axisX.textContent = coords.x.toFixed(3);
-      }
-      if (axisY && coords.y !== undefined) {
-        axisY.textContent = coords.y.toFixed(3);
-      }
-      if (axisZ && coords.z !== undefined) {
-        axisZ.textContent = coords.z.toFixed(3);
-      }
-    }
-
-    // Listen for server state updates
-    window.addEventListener('message', (event) => {
-      if (!event.data || event.data.type !== 'server-state-update') return;
-
-      const state = event.data.state;
-
-      // Extract coordinates from state
-      if (state.machineCoordinates) {
-        updateAxisDisplay(state.machineCoordinates);
-      }
-    });
-  </script>
-`);
-```
-
-#### Available Server State Properties
-
-The server state object includes:
-
-```javascript
-{
-  machineCoordinates: { x: 0, y: 0, z: 0 },
-  workCoordinates: { x: 0, y: 0, z: 0 },
-  connectionStatus: {
-    connected: true,
-    port: '/dev/ttyUSB0'
-  },
-  controllerState: 'Idle',  // or 'Run', 'Hold', 'Alarm', etc.
-  feedRate: 1000,
-  spindleSpeed: 12000,
-  // ... other controller state
-}
-```
-
 ### Configuration UI
 
-Register a persistent configuration UI shown in Settings > Plugins.
+Register a persistent configuration UI shown in Settings > Plugins:
 
-```javascript
-ctx.registerConfigUI(htmlContent)
-```
-
-**Example:**
 ```javascript
 export function onLoad(ctx) {
   ctx.registerConfigUI(`
@@ -908,23 +687,23 @@ export function onLoad(ctx) {
         body {
           font-family: system-ui;
           padding: 20px;
-          background: var(--color-bg);
+          background: var(--color-surface);
           color: var(--color-text-primary);
         }
-        .form-group { margin: 15px 0; }
+        .form-group {
+          margin: 15px 0;
+        }
+        label {
+          display: block;
+          margin-bottom: 8px;
+          font-weight: 600;
+        }
         input {
-          padding: 8px;
+          padding: 10px;
           width: 100%;
           background: var(--color-surface);
           border: 1px solid var(--color-border);
           color: var(--color-text-primary);
-        }
-        button {
-          padding: 10px 20px;
-          background: var(--color-accent);
-          color: white;
-          border: none;
-          cursor: pointer;
         }
       </style>
     </head>
@@ -932,35 +711,28 @@ export function onLoad(ctx) {
       <h2>Plugin Configuration</h2>
 
       <div class="form-group">
-        <label>API Key:</label>
-        <input type="text" id="apiKey">
+        <label for="threshold">Threshold:</label>
+        <input type="number" id="threshold">
       </div>
 
-      <button onclick="saveConfig()">Save Configuration</button>
-
       <script>
-        // Load current settings
-        async function loadSettings() {
-          const response = await fetch('/api/plugins/com.example.myplugin/settings');
-          const settings = await response.json();
-          document.getElementById('apiKey').value = settings.apiKey || '';
-        }
+        // Load settings
+        (async () => {
+          const res = await fetch('/api/plugins/com.example.plugin/settings');
+          const settings = await res.json();
+          document.getElementById('threshold').value = settings.threshold || 100;
+        })();
 
-        async function saveConfig() {
-          const settings = {
-            apiKey: document.getElementById('apiKey').value
-          };
-
-          await fetch('/api/plugins/com.example.myplugin/settings', {
+        // Auto-save on change
+        document.getElementById('threshold').addEventListener('blur', async () => {
+          await fetch('/api/plugins/com.example.plugin/settings', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(settings)
+            body: JSON.stringify({
+              threshold: parseInt(document.getElementById('threshold').value)
+            })
           });
-
-          alert('Configuration saved!');
-        }
-
-        loadSettings();
+        });
       </script>
     </body>
     </html>
@@ -968,979 +740,490 @@ export function onLoad(ctx) {
 }
 ```
 
----
+### Dialogs
 
-## Tool Menu
-
-Add custom actions to the Tools tab.
-
-### Registering Tool Menu Items
+Display custom dialogs to users:
 
 ```javascript
-ctx.registerToolMenu(label, callback, options)
+ctx.showDialog('My Dialog', `
+  <style>
+    .container { padding: 20px; }
+    button { padding: 12px 24px; background: var(--color-accent); color: white; border: none; }
+  </style>
+
+  <div class="container">
+    <h2>Probe Tool</h2>
+    <p>Click to start probing...</p>
+    <button onclick="startProbe()">Start Probe</button>
+  </div>
+
+  <script>
+    function startProbe() {
+      window.postMessage({
+        type: 'plugin-message',
+        data: { event: 'start-probe' }
+      }, '*');
+
+      alert('Probe started!');
+    }
+  </script>
+`);
 ```
 
-**Parameters:**
-- `label` (string): Menu item label shown in UI
-- `callback` (async function): Called when menu item is clicked
-- `options` (object, optional):
-  - `clientOnly` (boolean): If true, action only affects the client that clicked
-  - `icon` (string): Custom SVG icon (as string)
+### Closing Dialogs
 
-**Example:**
 ```javascript
-export function onLoad(ctx) {
-  // Simple tool
-  ctx.registerToolMenu('Home Machine', async () => {
-    await ctx.sendGcode('G28', {
-      displayCommand: 'Home All Axes'
-    });
-    ctx.showDialog('Success', '<p>Machine homed!</p>');
-  });
-
-  // Tool with custom icon
-  const customIcon = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
-
-  ctx.registerToolMenu('Custom Action', async () => {
-    // Your code here
-  }, {
-    clientOnly: true,
-    icon: customIcon
-  });
-}
+// From dialog JavaScript:
+window.postMessage({type: 'close-plugin-dialog'}, '*');
 ```
 
-### Client-Only vs Broadcast Tools
+### Tool Menu
 
-**Broadcast (default):**
+Add custom tools to the Tools tab:
+
 ```javascript
-ctx.registerToolMenu('Broadcast Tool', async () => {
-  // Dialog shown to ALL connected clients
-  ctx.showDialog('For Everyone', '<p>All clients see this</p>');
+ctx.registerToolMenu('My Tool', async () => {
+  ctx.showDialog('My Tool', '<p>Tool interface...</p>');
+});
+
+// With options
+ctx.registerToolMenu('Client-Only Tool', async () => {
+  // Only the client who clicked sees the dialog
+  ctx.showDialog('Personal Tool', '<p>Only for you</p>');
+}, {
+  clientOnly: true,                    // Dialog only for clicking client
+  icon: '<svg>...</svg>'               // Custom SVG icon
 });
 ```
 
-**Client-Only:**
+**clientOnly vs Broadcast:**
+
+- **Default (broadcast)**: All connected clients see the dialog
+- **clientOnly: true**: Only the client who clicked sees the dialog
+
+Use `clientOnly` for tools that require user input or generate client-specific content.
+
+### CSS Variables
+
+Use these CSS custom properties in dialogs for consistent theming:
+
+```css
+--color-surface          /* Background color */
+--color-surface-muted    /* Muted background */
+--color-text-primary     /* Primary text */
+--color-text-secondary   /* Secondary text */
+--color-border           /* Border color */
+--color-accent           /* Accent/button color */
+--gap-xs                 /* 8px spacing */
+--gap-sm                 /* 16px spacing */
+--gap-md                 /* 24px spacing */
+--radius-small           /* Small border radius */
+```
+
+---
+
+## Real-Time Data Access
+
+### Server State Updates
+
+Plugin dialogs automatically receive server state updates:
+
 ```javascript
-ctx.registerToolMenu('Personal Tool', async () => {
-  // Dialog only shown to the client who clicked
-  ctx.showDialog('Just for You', '<p>Only you see this</p>');
-}, { clientOnly: true });
+// In dialog <script> tag:
+window.addEventListener('message', (event) => {
+  if (!event.data || event.data.type !== 'server-state-update') return;
+
+  const state = event.data.state;
+
+  // Access machine coordinates
+  if (state.machineCoordinates) {
+    const { x, y, z } = state.machineCoordinates;
+    document.getElementById('pos-x').textContent = x.toFixed(3);
+    document.getElementById('pos-y').textContent = y.toFixed(3);
+    document.getElementById('pos-z').textContent = z.toFixed(3);
+  }
+
+  // Check controller state
+  if (state.controllerState) {
+    console.log('Controller state:', state.controllerState); // 'Idle', 'Run', etc.
+  }
+});
 ```
 
-Use `clientOnly: true` for tools that:
-- Generate G-code based on user input (surfacing, drilling patterns)
-- Show client-specific information
-- Require user interaction before proceeding
+### CNC Data Events
 
----
+Receive raw CNC controller data in dialogs:
 
-## REST API
+```javascript
+// In dialog <script> tag:
+window.addEventListener('message', (event) => {
+  if (!event.data || event.data.type !== 'cnc-data') return;
 
-Plugins can be managed via REST API endpoints.
+  const cncData = event.data.data;
 
-### Plugin Management
+  // Parse probe results
+  if (typeof cncData === 'string' && cncData.includes('PARAM:5063')) {
+    console.log('Probe completed');
+    // React to probe completion
+  }
 
-```bash
-# List all installed plugins
-GET /api/plugins
-
-# Get loaded plugins
-GET /api/plugins/loaded
-
-# Enable plugin
-POST /api/plugins/:pluginId/enable
-
-# Disable plugin
-POST /api/plugins/:pluginId/disable
-
-# Reload plugin
-POST /api/plugins/:pluginId/reload
-
-# Uninstall plugin
-DELETE /api/plugins/:pluginId
+  // Check for 'ok' response
+  if (cncData === 'ok') {
+    console.log('Command completed');
+  }
+});
 ```
 
-### Settings API
+### Backend WebSocket Events
 
-```bash
-# Get plugin settings
-GET /api/plugins/:pluginId/settings
+Listen to WebSocket events in the plugin backend:
 
-# Update plugin settings
-PUT /api/plugins/:pluginId/settings
-Content-Type: application/json
-Body: { "key": "value" }
-```
+```javascript
+export function onLoad(ctx) {
+  // Listen to CNC data
+  ctx.onWebSocketEvent('cnc-data', (data) => {
+    if (typeof data === 'string' && data.includes('alarm')) {
+      ctx.log('Alarm detected:', data);
+    }
+  });
 
-### UI APIs
-
-```bash
-# Get plugin config UI HTML
-GET /api/plugins/:pluginId/config-ui
-
-# Check if plugin has config UI
-GET /api/plugins/:pluginId/has-config
-
-# Get plugin icon
-GET /api/plugins/:pluginId/icon
-```
-
-### Tool Menu API
-
-```bash
-# Get all tool menu items
-GET /api/plugins/tool-menu-items
-
-# Execute tool menu item
-POST /api/plugins/tool-menu-items/execute
-Content-Type: application/json
-Body: {
-  "pluginId": "com.example.plugin",
-  "label": "Menu Item Label"
+  // Listen to system messages
+  ctx.onWebSocketEvent('cnc-system-message', (message) => {
+    if (message.type === 'alarm') {
+      ctx.log('ALARM:', message.code);
+      ctx.broadcast('plugin:alarm-detected', { code: message.code });
+    }
+  });
 }
-```
-
-### Installation API
-
-```bash
-# Install plugin from ZIP file
-POST /api/plugins/install
-Content-Type: multipart/form-data
-Body: plugin=<zip-file>
-
-# Install plugin from GitHub URL
-POST /api/plugins/install-from-github
-Content-Type: application/json
-Body: {
-  "url": "https://github.com/owner/repo/tree/main/path/to/plugin"
-}
-
-# Register existing plugin directory
-POST /api/plugins/:pluginId/register
-```
-
-**Installing from GitHub:**
-
-Users can install plugins directly from GitHub repositories using the UI or API. The GitHub URL installation:
-
-- Only supports the `main` branch for security reasons
-- Downloads the repository as a ZIP file
-- Extracts the specified plugin directory
-- Validates the manifest
-- Automatically enables the plugin
-
-**Example GitHub URLs:**
-```
-https://github.com/siganberg/ncSender/tree/main/plugins/com.ncsender.autodustboot
-https://github.com/siganberg/ncSender/tree/main/plugins/com.ncsender.surfacing
 ```
 
 ---
 
-## Plugin Distribution
+## Distribution
 
 ### Publishing Your Plugin
 
-There are three ways to distribute your plugin to users:
+**1. GitHub Repository (Recommended)**
 
-#### 1. GitHub Repository (Recommended)
-
-The easiest way to share your plugin is through a GitHub repository:
+The easiest way to distribute plugins:
 
 1. Create a public GitHub repository
-2. Add your plugin in a dedicated folder (e.g., `plugins/com.yourname.pluginname/`)
-3. Include `manifest.json`, `index.js`, and optional `icon.svg`
+2. Add your plugin in `plugins/{pluginId}/` directory
+3. Include `manifest.json`, `index.js`, and optional `icon.png`
 4. Share the GitHub URL with users
 
 **Example URL format:**
+
 ```
 https://github.com/username/repository/tree/main/plugins/com.yourname.pluginname
 ```
 
-Users can install directly from ncSender:
-- Open Settings > Plugins
-- Click "Install Plugin"
-- Switch to "GitHub URL" tab
-- Paste your plugin's GitHub URL
-- Click "Install from GitHub"
+Users install via Settings > Plugins > Install Plugin > GitHub URL tab.
 
-**Advantages:**
-- No need to create ZIP files manually
-- Users always get the latest version
-- Easy updates via git
-- Version control history
+**Requirements:**
+- Must use `main` branch (security requirement)
+- Must have valid `manifest.json` with required fields
+- Repository must be public
 
-#### 2. ZIP File Distribution
+**2. ZIP File Distribution**
 
-Package your plugin as a ZIP file for direct distribution:
+Package your plugin as a ZIP file:
 
 ```bash
-cd ~/Library/Application Support/ncSender/plugins
-zip -r com.example.myplugin.zip com.example.myplugin/
+cd plugins
+zip -r com.example.plugin.zip com.example.plugin/
 ```
 
 **ZIP structure:**
+
 ```
-com.example.myplugin.zip
-└── com.example.myplugin/
+com.example.plugin.zip
+└── com.example.plugin/
     ├── manifest.json
     ├── index.js
-    ├── icon.svg (optional)
-    └── README.md (optional)
+    └── icon.png (optional)
 ```
 
-Users can install via:
-- Settings > Plugins > Install Plugin > ZIP File tab
-- Select your ZIP file
+Users install via Settings > Plugins > Install Plugin > ZIP File tab.
 
-#### 3. Manual Installation
+**3. Manual Installation**
 
-For development or private plugins, users can manually copy the plugin directory:
+For development:
 
 ```bash
 # macOS
-cp -r com.example.myplugin ~/Library/Application Support/ncSender/plugins/
+cp -r com.example.plugin ~/Library/Application\ Support/ncSender/plugins/
 
 # Linux
-cp -r com.example.myplugin ~/.config/ncSender/plugins/
+cp -r com.example.plugin ~/.config/ncSender/plugins/
 
 # Windows
-xcopy com.example.myplugin %APPDATA%\ncSender\plugins\com.example.myplugin /E /I
+xcopy com.example.plugin %APPDATA%\ncSender\plugins\com.example.plugin /E /I
 ```
 
-After copying, users need to:
-- Restart ncSender, or
-- Use the "Reload" button in Settings > Plugins
+Then reload plugins in Settings > Plugins.
 
-### Plugin Registration
+### Versioning
 
-After installation, plugins must be registered and enabled. This happens automatically when installing via:
-- GitHub URL
-- ZIP file upload
-- API endpoints
+Follow semantic versioning (MAJOR.MINOR.PATCH):
 
-For manual installations, use the register endpoint:
-
-```bash
-POST /api/plugins/com.example.myplugin/register
+```json
+{
+  "version": "1.2.3",
+  "minAppVersion": "0.3.11"
+}
 ```
 
-### Publishing Guidelines
-
-When publishing your plugin:
-
-1. **Documentation**
-   - Include a README.md explaining what the plugin does
-   - Document all configuration options
-   - Provide usage examples
-   - List any dependencies or requirements
-
-2. **Versioning**
-   - Use semantic versioning (MAJOR.MINOR.PATCH)
-   - Update version in manifest.json for each release
-   - Consider using git tags for releases
-
-3. **Icon**
-   - Provide an icon.svg for better UI integration
-   - Use 64x64px viewBox for consistency
-   - Keep it simple and recognizable
-
-4. **Testing**
-   - Test with both metric and imperial units
-   - Test with different G-code files
-   - Test plugin reload/disable/enable
-   - Test on different platforms if possible
-
-5. **Security**
-   - Never include hardcoded credentials
-   - Validate all user inputs
-   - Use ctx.log() for debugging, not console.log()
-   - Handle errors gracefully
-
-### Example Plugin Repository Structure
-
-```
-my-ncsender-plugin/
-├── README.md                           # Plugin documentation
-├── LICENSE                             # Plugin license
-└── plugins/
-    └── com.example.myplugin/
-        ├── manifest.json               # Required
-        ├── index.js                    # Required
-        ├── icon.svg                    # Optional but recommended
-        ├── README.md                   # Plugin-specific docs
-        └── examples/                   # Optional examples
-            └── sample-config.json
-```
+- **MAJOR**: Breaking changes
+- **MINOR**: New features (backward compatible)
+- **PATCH**: Bug fixes
 
 ---
 
 ## Examples
 
-### Example 1: Simple Job Logger
+### Example 1: Auto Dust Boot Control
 
-Log job start/end times and line counts.
-
-```javascript
-let jobStartTime = null;
-let lineCount = 0;
-
-export function onLoad(ctx) {
-  ctx.registerEventHandler('onBeforeJobStart', async (gcode, context) => {
-    jobStartTime = Date.now();
-    lineCount = 0;
-    ctx.log('Job started:', context.filename);
-    return gcode;
-  });
-
-  ctx.registerEventHandler('onBeforeGcodeLine', async (line, context) => {
-    lineCount++;
-    return line;
-  });
-
-  ctx.registerEventHandler('onAfterJobEnd', async (context) => {
-    const duration = ((Date.now() - jobStartTime) / 1000).toFixed(2);
-    ctx.log(`Job completed in ${duration}s, ${lineCount} lines`);
-  });
-}
-
-export function onUnload() {
-  console.log('Job logger unloaded');
-}
-```
-
-### Example 2: Auto Tool Change Commands
-
-Automatically inject commands before/after tool changes.
+Automatically retract/expand dust boot during tool changes and rapid moves.
 
 ```javascript
+let isToolChanging = false;
+
 export function onLoad(ctx) {
-  // Register config UI for user to set commands
-  ctx.registerConfigUI(`
-    <html>
-    <body>
-      <h3>Auto Tool Change Configuration</h3>
-      <label>Before Tool Change (M6):</label>
-      <textarea id="beforeM6" rows="4"></textarea>
-      <br>
-      <label>After Tool Change:</label>
-      <textarea id="afterM6" rows="4"></textarea>
-      <br>
-      <button onclick="save()">Save</button>
+  ctx.log('AutoDustBoot loaded');
 
-      <script>
-        fetch('/api/plugins/com.example.autotoolchange/settings')
-          .then(r => r.json())
-          .then(s => {
-            document.getElementById('beforeM6').value = s.beforeM6 || '';
-            document.getElementById('afterM6').value = s.afterM6 || '';
+  ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+    const settings = ctx.getSettings();
+    const expandCmd = settings.expandCommand || 'M8';
+    const retractCmd = settings.retractCommand || 'M9';
+    const showInTerminal = settings.showAddedGCode ?? false;
+
+    // Find M6 tool change
+    const m6Index = commands.findIndex(cmd => {
+      const parsed = ctx.utils.parseM6Command(cmd.command);
+      return cmd.isOriginal && parsed.matched;
+    });
+
+    if (m6Index !== -1) {
+      ctx.log('Tool change detected');
+      isToolChanging = true;
+
+      // Insert retract before M6
+      commands.splice(m6Index, 0, {
+        command: retractCmd,
+        meta: { silent: !showInTerminal }
+      });
+
+      return commands;
+    }
+
+    // After tool change, expand on first XY movement
+    if (isToolChanging && context.sourceId === 'job') {
+      for (let i = 0; i < commands.length; i++) {
+        const cmd = commands[i];
+        const hasXY = /[XY][-+]?\d+/i.test(cmd.command);
+
+        if (cmd.isOriginal && hasXY) {
+          ctx.log('First XY movement after tool change');
+          isToolChanging = false;
+
+          // Insert expand after this movement
+          commands.splice(i + 1, 0, {
+            command: `${expandCmd}\nG4 P1`,  // Expand + 1s delay
+            meta: { silent: !showInTerminal }
           });
 
-        function save() {
-          fetch('/api/plugins/com.example.autotoolchange/settings', {
-            method: 'PUT',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-              beforeM6: document.getElementById('beforeM6').value,
-              afterM6: document.getElementById('afterM6').value
-            })
-          });
-        }
-      </script>
-    </body>
-    </html>
-  `);
-
-  ctx.registerEventHandler('onBeforeGcodeLine', async (line, context) => {
-    if (line.trim().toUpperCase().includes('M6')) {
-      const settings = ctx.getSettings();
-
-      // Inject commands before M6
-      const beforeCommands = (settings.beforeM6 || '').split('\n');
-      for (const cmd of beforeCommands) {
-        if (cmd.trim()) {
-          await ctx.sendGcode(cmd, {
-            displayCommand: `${cmd} (Before tool change)`,
-            meta: { autoInjected: true }
-          });
+          return commands;
         }
       }
     }
 
-    return line;
+    return commands;
+  });
+
+  ctx.registerEventHandler('onAfterJobEnd', async () => {
+    ctx.log('Job ended, resetting state');
+    isToolChanging = false;
   });
 }
 
 export function onUnload() {
-  console.log('Auto tool change unloaded');
+  isToolChanging = false;
 }
 ```
 
-### Example 3: Surfacing Tool Generator
+### Example 2: Interactive Probe Tool
 
-Add a tool menu item that generates surfacing G-code.
-
-```javascript
-export function onLoad(ctx) {
-  ctx.registerToolMenu('Surfacing', async () => {
-    const settings = ctx.getSettings() || {};
-
-    ctx.showDialog('Surfacing Operation', `
-      <style>
-        .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
-        label { font-weight: bold; }
-        input { padding: 5px; }
-      </style>
-
-      <div class="form-row">
-        <div>
-          <label>Width (mm):</label>
-          <input type="number" id="width" value="${settings.width || 100}">
-        </div>
-        <div>
-          <label>Height (mm):</label>
-          <input type="number" id="height" value="${settings.height || 100}">
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div>
-          <label>Depth (mm):</label>
-          <input type="number" id="depth" value="${settings.depth || 0.5}" step="0.1">
-        </div>
-        <div>
-          <label>Stepover (%):</label>
-          <input type="number" id="stepover" value="${settings.stepover || 50}">
-        </div>
-      </div>
-
-      <button onclick="generate()">Generate G-code</button>
-
-      <script>
-        function generate() {
-          const width = parseFloat(document.getElementById('width').value);
-          const height = parseFloat(document.getElementById('height').value);
-          const depth = parseFloat(document.getElementById('depth').value);
-          const stepover = parseFloat(document.getElementById('stepover').value);
-
-          // Save settings
-          fetch('/api/plugins/com.example.surfacing/settings', {
-            method: 'PUT',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({ width, height, depth, stepover })
-          });
-
-          // Generate G-code
-          let gcode = '; Surfacing operation\\n';
-          gcode += 'G90 G21 ; Absolute mode, metric\\n';
-          gcode += 'G0 Z5 ; Safe height\\n';
-          gcode += 'M3 S12000 ; Start spindle\\n';
-          gcode += 'G4 P3 ; Wait 3 seconds\\n';
-
-          const toolDiameter = 25.4; // Example: 1" tool
-          const stepDistance = toolDiameter * (stepover / 100);
-          const passes = Math.ceil(height / stepDistance);
-
-          for (let i = 0; i < passes; i++) {
-            const y = i * stepDistance;
-            gcode += \`G0 Y\${y.toFixed(3)}\\n\`;
-            gcode += \`G1 Z-\${depth.toFixed(3)} F500\\n\`;
-            gcode += \`G1 X\${width.toFixed(3)} F2000\\n\`;
-            gcode += 'G0 Z5\\n';
-          }
-
-          gcode += 'M5 ; Stop spindle\\n';
-          gcode += 'G0 Z10\\n';
-          gcode += 'G0 X0 Y0\\n';
-
-          // Upload G-code
-          const blob = new Blob([gcode], { type: 'text/plain' });
-          const formData = new FormData();
-          formData.append('file', blob, 'surfacing.gcode');
-
-          fetch('/api/gcode-files/upload', {
-            method: 'POST',
-            body: formData
-          }).then(() => {
-            alert('Surfacing G-code generated!');
-            window.postMessage({type: 'close-plugin-dialog'}, '*');
-          });
-        }
-      </script>
-    `);
-  }, {
-    clientOnly: true,
-    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="4" width="12" height="8" fill="none" stroke="currentColor"/><line x1="2" y1="6" x2="14" y2="6" stroke="currentColor"/><line x1="2" y1="8" x2="14" y2="8" stroke="currentColor"/><line x1="2" y1="10" x2="14" y2="10" stroke="currentColor"/></svg>'
-  });
-}
-
-export function onUnload() {
-  console.log('Surfacing tool unloaded');
-}
-```
-
-### Example 4: Progress Monitor
-
-Monitor job progress via WebSocket events.
+Tool with dialog, server communication, and real-time feedback.
 
 ```javascript
 export function onLoad(ctx) {
-  let totalLines = 0;
-  let currentLine = 0;
-
-  ctx.registerEventHandler('onBeforeJobStart', async (gcode, context) => {
-    totalLines = gcode.split('\n').length;
-    currentLine = 0;
-    ctx.emitToClient('progress', { percent: 0, line: 0, total: totalLines });
-    return gcode;
-  });
-
-  ctx.registerEventHandler('onAfterGcodeLine', async (line, response, context) => {
-    currentLine = context.lineNumber;
-    const percent = Math.round((currentLine / totalLines) * 100);
-
-    if (currentLine % 10 === 0) { // Update every 10 lines
-      ctx.emitToClient('progress', {
-        percent,
-        line: currentLine,
-        total: totalLines
-      });
-    }
-  });
-
-  ctx.registerEventHandler('onAfterJobEnd', async (context) => {
-    ctx.emitToClient('progress', {
-      percent: 100,
-      line: totalLines,
-      total: totalLines,
-      completed: true
-    });
-  });
-
-  // Listen to controller alarms
-  ctx.onWebSocketEvent('ws:cnc-system-message', (message) => {
-    if (message.type === 'alarm') {
-      ctx.log('ALARM DETECTED:', message.code);
-      ctx.emitToClient('alarm', { code: message.code });
-    }
-  });
-}
-
-export function onUnload() {
-  console.log('Progress monitor unloaded');
-}
-```
-
-### Example 5: Interactive Probe Tool with Real-Time Feedback
-
-Complete example showing bidirectional communication, real-time CNC data, and server state updates.
-
-```javascript
-export function onLoad(ctx) {
-  // Register message handler for dialog commands
   ctx.registerEventHandler('message', async (data) => {
-    if (!data) return;
-
-    // Handle probe command from dialog
     if (data.event === 'start-probe') {
-      ctx.log('Starting probe sequence');
+      ctx.log('Starting probe');
 
-      const settings = ctx.getSettings();
       const appSettings = ctx.getAppSettings();
       const port = appSettings.senderPort || 8090;
 
-      // Probe sequence: move down until contact, then report position
-      const probeGCode = `
-        G38.5 G91 Z50 F200
-        $#=5063
-      `.trim();
-
-      try {
-        const response = await fetch(`http://localhost:${port}/api/send-command`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            command: probeGCode,
-            meta: { source: 'probe-tool' }
-          })
-        });
-
-        if (!response.ok) {
-          throw new Error('Probe command failed');
-        }
-
-        ctx.log('Probe sequence started');
-        return { success: true };
-      } catch (error) {
-        ctx.log('Probe failed:', error);
-        return { success: false, error: error.message };
-      }
-    }
-
-    // Handle save-position command
-    if (data.event === 'save-position') {
-      const { name, x, y, z } = data.payload;
-      ctx.log(`Saving position ${name}:`, { x, y, z });
-
-      const settings = ctx.getSettings();
-      const positions = settings.savedPositions || {};
-      positions[name] = { x, y, z };
-
-      ctx.setSettings({
-        ...settings,
-        savedPositions: positions
+      const response = await fetch(`http://localhost:${port}/api/send-command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          command: 'G38.5 G91 Z50 F200\n$#=5063',
+          meta: { source: 'probe-tool' }
+        })
       });
 
-      ctx.log('Position saved successfully');
-      return { success: true };
+      return { success: response.ok };
     }
   });
 
-  // Register tool menu item
-  ctx.registerToolMenu('Probe Tool', async () => {
-    const settings = ctx.getSettings();
-    const savedPositions = settings.savedPositions || {};
-
+  ctx.registerToolMenu('Probe', async () => {
     ctx.showDialog('Probe Tool', `
       <style>
-        .probe-container {
-          padding: 20px;
-          display: flex;
-          flex-direction: column;
-          gap: 20px;
-        }
-        .position-display {
-          display: grid;
-          grid-template-columns: repeat(3, 1fr);
-          gap: 10px;
-          padding: 15px;
-          background: var(--color-surface-muted);
-          border-radius: var(--radius-small);
-        }
-        .axis-label {
-          font-weight: bold;
-          color: var(--color-text-secondary);
-        }
-        .axis-value {
-          font-size: 1.2em;
-          font-family: monospace;
-          color: var(--color-text-primary);
-        }
-        .button-group {
-          display: flex;
-          gap: 10px;
-        }
-        button {
-          flex: 1;
-          padding: 12px;
-          background: var(--color-accent);
-          color: white;
-          border: none;
-          border-radius: var(--radius-small);
-          cursor: pointer;
-          font-weight: 500;
-        }
-        button:disabled {
-          opacity: 0.5;
-          cursor: not-allowed;
-        }
-        button.secondary {
-          background: var(--color-surface-muted);
-          color: var(--color-text-primary);
-        }
-        #status {
-          padding: 10px;
-          border-radius: var(--radius-small);
-          text-align: center;
-        }
-        .success { background: #10b981; color: white; }
-        .error { background: #ef4444; color: white; }
-        .info { background: var(--color-surface-muted); }
-        .saved-positions {
-          margin-top: 20px;
-        }
-        .position-item {
-          display: flex;
-          justify-content: space-between;
-          padding: 8px;
-          background: var(--color-surface-muted);
-          margin-bottom: 5px;
-          border-radius: var(--radius-small);
-        }
+        .container { padding: 20px; }
+        .coords { font-family: monospace; font-size: 1.2em; }
+        button { padding: 12px 24px; background: var(--color-accent); color: white; border: none; }
       </style>
 
-      <div class="probe-container">
-        <h3>Current Position</h3>
-        <div class="position-display">
-          <div>
-            <div class="axis-label">X</div>
-            <div class="axis-value" id="axis-x">0.000</div>
-          </div>
-          <div>
-            <div class="axis-label">Y</div>
-            <div class="axis-value" id="axis-y">0.000</div>
-          </div>
-          <div>
-            <div class="axis-label">Z</div>
-            <div class="axis-value" id="axis-z">0.000</div>
-          </div>
-        </div>
-
-        <div class="button-group">
-          <button id="probe-btn">Start Probe</button>
-          <button id="save-btn" class="secondary">Save Position</button>
-        </div>
-
-        <div id="status" class="info" style="display: none;"></div>
-
-        <div class="saved-positions">
-          <h4>Saved Positions</h4>
-          <div id="positions-list"></div>
-        </div>
+      <div class="container">
+        <h2>Probe Tool</h2>
+        <p>Machine Z: <span id="pos-z" class="coords">0.000</span></p>
+        <button onclick="startProbe()">Start Probe</button>
+        <p id="status"></p>
       </div>
 
       <script>
-        const savedPositions = ${JSON.stringify(savedPositions)};
-
-        // Display saved positions
-        function updatePositionsList() {
-          const list = document.getElementById('positions-list');
-          list.innerHTML = '';
-
-          for (const [name, pos] of Object.entries(savedPositions)) {
-            const item = document.createElement('div');
-            item.className = 'position-item';
-            item.innerHTML = \`
-              <span>\${name}</span>
-              <span>X: \${pos.x.toFixed(3)} Y: \${pos.y.toFixed(3)} Z: \${pos.z.toFixed(3)}</span>
-            \`;
-            list.appendChild(item);
-          }
-        }
-
-        updatePositionsList();
-
-        // Update axis display from server state
-        function updateAxisDisplay(coords) {
-          if (!coords) return;
-
-          const axisX = document.getElementById('axis-x');
-          const axisY = document.getElementById('axis-y');
-          const axisZ = document.getElementById('axis-z');
-
-          if (axisX && coords.x !== undefined) {
-            axisX.textContent = coords.x.toFixed(3);
-          }
-          if (axisY && coords.y !== undefined) {
-            axisY.textContent = coords.y.toFixed(3);
-          }
-          if (axisZ && coords.z !== undefined) {
-            axisZ.textContent = coords.z.toFixed(3);
-          }
-        }
-
-        // Show status message
-        function showStatus(message, type) {
-          const status = document.getElementById('status');
-          status.textContent = message;
-          status.className = type;
-          status.style.display = 'block';
-
-          setTimeout(() => {
-            status.style.display = 'none';
-          }, 3000);
-        }
-
         // Listen for server state updates
         window.addEventListener('message', (event) => {
-          if (!event.data) return;
-
-          // Handle server state updates
-          if (event.data.type === 'server-state-update') {
-            const state = event.data.state;
-            if (state.machineCoordinates) {
-              updateAxisDisplay(state.machineCoordinates);
+          if (event.data?.type === 'server-state-update') {
+            const coords = event.data.state.machineCoordinates;
+            if (coords) {
+              document.getElementById('pos-z').textContent = coords.z.toFixed(3);
             }
           }
 
-          // Handle CNC data for probe completion
-          if (event.data.type === 'cnc-data') {
-            const cncData = event.data.data;
-
-            if (typeof cncData === 'string' && cncData.includes('PARAM:5063')) {
-              showStatus('Probe completed successfully!', 'success');
-
-              // Get final position
-              const axisZ = document.getElementById('axis-z');
-              const zValue = parseFloat(axisZ.textContent);
-
-              if (isFinite(zValue)) {
-                console.log('Probe Z position:', zValue);
-              }
+          // Listen for probe completion
+          if (event.data?.type === 'cnc-data') {
+            const data = event.data.data;
+            if (typeof data === 'string' && data.includes('PARAM:5063')) {
+              document.getElementById('status').textContent = 'Probe completed!';
             }
           }
         });
 
-        // Start probe button
-        document.getElementById('probe-btn').addEventListener('click', () => {
-          const btn = document.getElementById('probe-btn');
-          btn.disabled = true;
+        function startProbe() {
+          document.getElementById('status').textContent = 'Probing...';
 
-          showStatus('Starting probe sequence...', 'info');
-
-          // Send probe command to server
           window.postMessage({
             type: 'plugin-message',
-            data: {
-              event: 'start-probe',
-              payload: {}
-            }
+            data: { event: 'start-probe' }
           }, '*');
-
-          // Re-enable button after 3 seconds
-          setTimeout(() => {
-            btn.disabled = false;
-          }, 3000);
-        });
-
-        // Save position button
-        document.getElementById('save-btn').addEventListener('click', () => {
-          const name = prompt('Enter position name:');
-          if (!name) return;
-
-          const x = parseFloat(document.getElementById('axis-x').textContent);
-          const y = parseFloat(document.getElementById('axis-y').textContent);
-          const z = parseFloat(document.getElementById('axis-z').textContent);
-
-          // Send save command to server
-          window.postMessage({
-            type: 'plugin-message',
-            data: {
-              event: 'save-position',
-              payload: { name, x, y, z }
-            }
-          }, '*');
-
-          showStatus(\`Position "\${name}" saved!\`, 'success');
-
-          // Add to local list
-          savedPositions[name] = { x, y, z };
-          updatePositionsList();
-        });
+        }
       </script>
     `);
-  }, {
-    clientOnly: true,
-    icon: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3" stroke="currentColor" stroke-width="2"/></svg>'
-  });
-}
-
-export function onUnload() {
-  console.log('Probe tool unloaded');
+  }, { clientOnly: true });
 }
 ```
 
-**This example demonstrates:**
-- Bidirectional communication (dialog ↔ server handler)
-- Real-time server state updates (live position display)
-- CNC data monitoring (probe completion detection)
-- Settings persistence (saved positions)
-- Modern UI patterns (status messages, button states)
-- Error handling and user feedback
+### Example 3: Command Logger with Priority
+
+Log commands with high priority to see raw input before other plugins modify it.
+
+```javascript
+export function onLoad(ctx) {
+  let commandCount = 0;
+
+  ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+    commandCount++;
+
+    // Find original command
+    const original = commands.find(cmd => cmd.isOriginal);
+    if (original) {
+      ctx.log(`[${commandCount}] ${context.sourceId}: ${original.command.trim()}`);
+    }
+
+    // Pass through unchanged
+    return commands;
+  });
+
+  ctx.registerEventHandler('onAfterJobEnd', async (context) => {
+    ctx.log(`Job ended: ${context.reason}, ${commandCount} commands processed`);
+    commandCount = 0;
+  });
+}
+```
+
+**manifest.json:**
+
+```json
+{
+  "id": "com.example.logger",
+  "name": "Command Logger",
+  "version": "1.0.0",
+  "entry": "index.js",
+  "category": "utility",
+  "priority": 200,
+  "events": ["onBeforeCommand", "onAfterJobEnd"]
+}
+```
+
+With `priority: 200`, this logger executes before other plugins, showing the raw command stream.
 
 ---
 
 ## Best Practices
 
-### 1. Use ctx.log() for Logging
-
-Always use `ctx.log()` instead of `console.log()` for plugin output. This ensures logs are properly prefixed.
+### 1. Always Return Command Array
 
 ```javascript
 // Good
-ctx.log('Processing line:', lineNumber);
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  // ... modify commands ...
+  return commands;
+});
 
-// Avoid
-console.log('Processing line:', lineNumber);
-```
-
-### 2. Handle Errors Gracefully
-
-Wrap async operations in try-catch blocks.
-
-```javascript
-ctx.registerEventHandler('onBeforeGcodeLine', async (line, context) => {
-  try {
-    if (needsSpecialHandling(line)) {
-      await ctx.sendGcode('G4 P0.5'); // Dwell
-    }
-  } catch (error) {
-    ctx.log('Error handling line:', error.message);
-  }
-  return line;
+// Bad - breaks the chain
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  // ... modify commands ...
+  // Missing return!
 });
 ```
 
-### 3. Validate User Input
+### 2. Check isOriginal Flag
 
-Always validate and sanitize user input from dialogs.
+Only process the original command, not injected commands:
 
 ```javascript
-const width = parseFloat(document.getElementById('width').value);
-if (isNaN(width) || width <= 0) {
-  alert('Width must be a positive number');
-  return;
+const m6Index = commands.findIndex(cmd => {
+  const parsed = ctx.utils.parseM6Command(cmd.command);
+  return cmd.isOriginal && parsed.matched;  // Check isOriginal!
+});
+```
+
+### 3. Use Context for Flow Control
+
+Different behavior for different sources:
+
+```javascript
+if (context.sourceId === 'job') {
+  // Running from G-code file
+} else if (context.sourceId === 'client') {
+  // User clicked button or typed command
+} else if (context.sourceId === 'macro') {
+  // Macro execution
 }
 ```
 
-### 4. Use Settings for Persistence
-
-Store user preferences in plugin settings, not in memory.
-
-```javascript
-// Save user preferences
-ctx.setSettings({
-  lastWidth: 100,
-  lastHeight: 100,
-  preferredFeedRate: 2000
-});
-
-// Load with defaults
-const settings = ctx.getSettings();
-const width = settings.lastWidth || 100;
-```
-
-### 5. sourceId is Auto-Generated
-
-The `sourceId` field is automatically set to `plugin:<pluginId>` for all commands sent via `ctx.sendGcode()`. This helps track which plugin sent which command.
-
-```javascript
-// Auto-tagged as 'plugin:com.example.myplugin'
-await ctx.sendGcode('G28');
-
-// Only override if you have a specific reason
-await ctx.sendGcode('G28', {
-  meta: { sourceId: 'custom-workflow' }  // Rarely needed
-});
-```
-
-**Benefits:**
-- Commands are automatically categorized and filterable in logs
-- Console can show/hide plugin commands separately
-- Plugin event handlers can filter by sourceId
-- Debugging is easier when you can see which plugin sent what
-
-### 6. Clean Up in onUnload
-
-Release resources and clear state when plugin unloads.
+### 4. Clean Up in onUnload
 
 ```javascript
 let interval = null;
+let state = {};
 
 export function onLoad(ctx) {
   interval = setInterval(() => {
-    ctx.log('Periodic task');
+    // Periodic task
   }, 5000);
 }
 
@@ -1949,12 +1232,41 @@ export function onUnload() {
     clearInterval(interval);
     interval = null;
   }
+  state = {};
+}
+```
+
+### 5. Handle Errors Gracefully
+
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  try {
+    // Process commands
+    return modifyCommands(commands);
+  } catch (error) {
+    ctx.log('Error processing commands:', error);
+    return commands;  // Return unchanged on error
+  }
+});
+```
+
+### 6. Use Silent Meta for Internal Commands
+
+```javascript
+// Hide internal commands from terminal
+{
+  command: 'M9\nG4 P0.1\nM8',
+  meta: { silent: true }
+}
+
+// Show in terminal
+{
+  command: 'G28',
+  meta: { silent: false }
 }
 ```
 
 ### 7. Respect Units Preference
-
-Always check user's units preference and convert accordingly.
 
 ```javascript
 const appSettings = ctx.getAppSettings();
@@ -1963,121 +1275,98 @@ const isMetric = appSettings.unitsPreference === 'metric';
 function convertToDisplay(mm) {
   return isMetric ? mm : mm * 0.0393701; // mm to inches
 }
-
-function convertToMetric(value) {
-  return isMetric ? value : value / 0.0393701; // inches to mm
-}
 ```
 
-### 7. Use Semantic Versioning
+### 8. Use Priority for Dependencies
 
-Follow semantic versioning (MAJOR.MINOR.PATCH) in manifest.json.
+If your plugin depends on another plugin's output, set a lower priority:
 
 ```json
 {
-  "version": "1.2.3"
+  "priority": 30
 }
 ```
 
-- MAJOR: Breaking changes
-- MINOR: New features (backward compatible)
-- PATCH: Bug fixes
+Higher priority plugins execute first.
 
-### 8. Provide Configuration UI
-
-For plugins with settings, always provide a config UI for easy setup.
+### 9. Validate Settings
 
 ```javascript
-ctx.registerConfigUI(htmlContent);
+const settings = ctx.getSettings();
+const threshold = settings.threshold ?? 100;  // Default value
+const enabled = settings.enabled !== false;   // Default true
+
+if (typeof threshold !== 'number' || threshold < 0) {
+  ctx.log('Invalid threshold, using default');
+  threshold = 100;
+}
 ```
 
-### 9. Test with Different Workflows
+### 10. Test with Different Sources
 
-Test your plugin with:
-- Different G-code files (small and large)
-- Different units (metric and imperial)
-- Error conditions (controller disconnected, invalid commands)
-- Multiple simultaneous clients
-
-### 10. Document Your Plugin
-
-Include a README.md in your plugin directory explaining:
-- What the plugin does
-- Configuration options
-- Example use cases
-- Known limitations
+Test your plugin with commands from:
+- Client (buttons, manual input)
+- Jobs (G-code files)
+- Macros
+- Other plugins
 
 ---
 
-## Troubleshooting
+## API Quick Reference
 
-### Plugin Not Loading
-
-1. Check manifest.json syntax (must be valid JSON)
-2. Verify all required fields are present (`id`, `name`, `version`, `entry`)
-3. Check plugin directory name matches manifest `id`
-4. Look for errors in ncSender logs
-
-### Settings Not Persisting
-
-1. Ensure you're calling `ctx.setSettings()`, not reassigning `ctx.getSettings()`
-2. Check file permissions in plugin directory
-3. Verify JSON serialization of settings (no circular references)
-
-### Dialog Not Closing
-
-Use the message API to close dialogs:
+### Context Methods
 
 ```javascript
-window.postMessage({type: 'close-plugin-dialog'}, '*');
+ctx.log(...args)
+ctx.registerEventHandler(eventName, handler)
+ctx.broadcast(eventName, data)
+ctx.emitToClient(eventName, data)
+ctx.getSettings()
+ctx.setSettings(settings)
+ctx.getAppSettings()
+ctx.getMachineState()
+ctx.showDialog(title, htmlContent, options)
+ctx.registerToolMenu(label, callback, options)
+ctx.registerConfigUI(htmlContent)
+ctx.onWebSocketEvent(eventName, handler)
+ctx.utils.parseM6Command(command)
 ```
 
-### G-code Not Being Modified
+### Event Handlers
 
-1. Ensure you're returning the modified G-code/line from event handlers
-2. Check that plugin is enabled and loaded
-3. Verify event is registered correctly
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => { ... })
+ctx.registerEventHandler('onAfterJobEnd', async (context) => { ... })
+ctx.registerEventHandler('message', async (data) => { ... })
+ctx.onWebSocketEvent('cnc-data', (data) => { ... })
+ctx.onWebSocketEvent('cnc-system-message', (message) => { ... })
+```
 
-### WebSocket Events Not Firing
+### REST API Endpoints
 
-1. Ensure controller is connected
-2. Check event name is correct (`ws:cnc-data`, not `cnc-data`)
-3. Verify handler is registered in `onLoad()`
+```bash
+# Settings
+GET /api/plugins/:pluginId/settings
+PUT /api/plugins/:pluginId/settings
 
----
+# Management
+GET /api/plugins
+POST /api/plugins/:pluginId/enable
+POST /api/plugins/:pluginId/disable
+POST /api/plugins/:pluginId/reload
+DELETE /api/plugins/:pluginId
 
-## Additional Resources
+# Tool Menu
+GET /api/plugins/tool-menu-items
+POST /api/plugins/tool-menu-items/execute
 
-### Plugin Examples
-
-Look at these built-in plugins for reference:
-- **com.ncsender.autodustboot** - Auto dustboot control during tool changes
-- **com.ncsender.surfacing** - Surfacing and jointer G-code generators
-
-### File Locations
-
-- **Plugin directory**: `~/.ncSender/plugins/` (or platform equivalent)
-- **Plugin settings**: `~/.ncSender/plugins/{pluginId}/config.json`
-- **ncSender logs**: Check console output for `[PLUGIN:...]` messages
-
-### API Endpoints
-
-All plugin APIs are under `/api/plugins`:
-- List: `GET /api/plugins`
-- Settings: `GET/PUT /api/plugins/:pluginId/settings`
-- Tools: `GET /api/plugins/tool-menu-items`
-
----
-
-## Getting Help
-
-If you need help developing plugins:
-
-1. Check this documentation
-2. Review example plugins in the source code
-3. Open an issue on GitHub
-4. Join the community discussion
+# Send Command
+POST /api/send-command
+Body: { "command": "G28", "meta": { "source": "plugin" } }
+```
 
 ---
 
 **Happy Plugin Development!**
+
+For questions and support, visit the [ncSender GitHub repository](https://github.com/siganberg/ncSender).
