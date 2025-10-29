@@ -903,31 +903,20 @@ export function onLoad(ctx) {
 
 ### Publishing Your Plugin
 
-**1. GitHub Repository (Recommended)**
+**IMPORTANT**: ncSender only accepts plugins as **ZIP files**. You cannot install plugins from directories directly.
 
-The easiest way to distribute plugins:
+**1. GitHub Release with ZIP (Recommended)**
+
+The best way to distribute plugins is via GitHub Releases:
 
 1. Create a public GitHub repository
 2. Add your plugin in `plugins/{pluginId}/` directory
 3. Include `manifest.json`, `index.js`, and optional `icon.png`
-4. Share the GitHub URL with users
+4. Create a ZIP file of your plugin
+5. Create a GitHub Release and attach the ZIP file
+6. Share the direct ZIP download URL with users
 
-**Example URL format:**
-
-```
-https://github.com/username/repository/tree/main/plugins/com.yourname.pluginname
-```
-
-Users install via Settings > Plugins > Install Plugin > GitHub URL tab.
-
-**Requirements:**
-- Must use `main` branch (security requirement)
-- Must have valid `manifest.json` with required fields
-- Repository must be public
-
-**2. ZIP File Distribution**
-
-Package your plugin as a ZIP file:
+**Creating the ZIP file:**
 
 ```bash
 cd plugins
@@ -944,24 +933,70 @@ com.example.plugin.zip
     └── icon.png (optional)
 ```
 
-Users install via Settings > Plugins > Install Plugin > ZIP File tab.
-
-**3. Manual Installation**
-
-For development:
+**GitHub Release workflow:**
 
 ```bash
-# macOS
-cp -r com.example.plugin ~/Library/Application\ Support/ncSender/plugins/
+# 1. Create the ZIP
+cd plugins
+zip -r com.example.plugin.zip com.example.plugin/
 
-# Linux
-cp -r com.example.plugin ~/.config/ncSender/plugins/
+# 2. Create a git tag
+git tag v1.0.0
+git push origin v1.0.0
 
-# Windows
-xcopy com.example.plugin %APPDATA%\ncSender\plugins\com.example.plugin /E /I
+# 3. Create GitHub Release
+# Go to GitHub > Releases > Create Release
+# Upload com.example.plugin.zip as an asset
 ```
 
-Then reload plugins in Settings > Plugins.
+**Share the direct ZIP URL** with users:
+
+```
+https://github.com/username/repo/releases/download/v1.0.0/com.example.plugin.zip
+```
+
+Users install via Settings > Plugins > Install Plugin > Paste the ZIP URL.
+
+**2. Direct ZIP File Distribution**
+
+You can distribute the ZIP file directly:
+
+- Host on your website
+- Share via cloud storage (Dropbox, Google Drive, etc.)
+- Attach to forum posts or documentation
+
+Users can:
+- Download the ZIP file and install via Settings > Plugins > Upload ZIP
+- Or paste the direct ZIP download URL
+
+**3. Development Mode**
+
+For plugin development, use the `DEV_PLUGINS_DIR` environment variable to load plugins from your project directory:
+
+```bash
+# macOS/Linux
+export DEV_PLUGINS_DIR=/path/to/your/project/plugins
+npm run dev
+
+# Windows
+set DEV_PLUGINS_DIR=C:\path\to\your\project\plugins
+npm run dev
+```
+
+This allows hot-reloading during development without creating ZIP files.
+
+**Development workflow:**
+
+1. Set `DEV_PLUGINS_DIR` to your plugins directory
+2. Make changes to your plugin
+3. Use Settings > Plugins > Reload button to reload your plugin
+4. Test changes immediately
+
+**When ready to publish:**
+
+1. Create ZIP file from your plugin directory
+2. Create GitHub Release with the ZIP
+3. Share the direct ZIP download URL
 
 ### Versioning
 
