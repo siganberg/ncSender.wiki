@@ -40,11 +40,18 @@ An ncSender plugin is a JavaScript module that extends the CNC controller softwa
 
 Plugins are organized by category:
 
-- `utility` - General utilities (multiple can be enabled)
-- `tool-changer` - Tool changer workflows (only one can be enabled at a time)
-- `custom` - Custom tools and extensions
+**Exclusive Categories** (only one enabled at a time):
+- `tool-changer` - Tool changer workflows (priority 50-100)
+
+**Non-Exclusive Categories** (multiple can be enabled):
+- `post-processor` - G-code file transformation (priority 120-150, runs first)
+- `utility` - General utilities (priority 0-50)
+- `gcode-generator` - G-code generation tools (priority 0-50)
+- `custom` - Custom tools and extensions (priority varies)
 
 **Exclusive Categories**: Categories like `tool-changer` only allow one plugin to be enabled at a time. When you enable a plugin in an exclusive category, other plugins in that category are automatically disabled.
+
+**Post-Processor Plugins**: Special category for transforming loaded G-code files. These plugins use the `onBeforeJobStart` event to modify entire files before execution. Common uses include converting CAM output to machine-specific format, adjusting feed rates, transforming tool changes, and adding safety sequences.
 
 ### Installation Locations
 
@@ -148,7 +155,7 @@ export function onUnload() {
 | `name` | string | Display name shown in UI |
 | `version` | string | Semantic version (e.g., "1.0.0") |
 | `entry` | string | Entry point JavaScript file (typically "index.js") |
-| `category` | string | Plugin category: `utility`, `tool-changer`, `custom` |
+| `category` | string | Plugin category: `post-processor`, `tool-changer`, `utility`, `gcode-generator`, `custom` |
 
 ### Optional Fields
 
@@ -166,11 +173,19 @@ export function onUnload() {
 
 Plugins with **higher priority values execute first**:
 
-- **Priority 100**: Executes first
-- **Priority 50**: Executes second
+- **Priority 150**: Post-processors (executes first - transforms entire file)
+- **Priority 120**: Post-processors (executes second)
+- **Priority 100**: Utility plugins
+- **Priority 50**: Tool changer plugins
 - **Priority 0 or undefined**: Executes last
 
-**Example use case**: An AutoDustBoot plugin with `priority: 100` injects commands before a tool changer plugin with `priority: 50`.
+**Priority Ranges by Category**:
+- `post-processor`: 120-150 (file-level transformations)
+- `tool-changer`: 50-100 (tool change automation)
+- `utility`: 0-50 (general utilities)
+- `gcode-generator`: 0-50 (code generation)
+
+**Example use case**: A CAM post-processor with `priority: 130` transforms the loaded file first, then an AutoDustBoot plugin with `priority: 100` injects commands during execution, followed by a tool changer plugin with `priority: 50`.
 
 ---
 
@@ -488,11 +503,74 @@ ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
 
 | Event | Description | Parameters |
 |-------|-------------|------------|
+| `onBeforeJobStart` | Before job starts (file-level) | `(content, context)` |
 | `onBeforeCommand` | Before command sent to controller | `(commands, context)` |
 | `onAfterJobEnd` | After job ends | `(context)` |
 | `message` | Message from plugin dialog | `(data)` |
 | `ws:cnc-data` | Real-time CNC data | `(data)` |
 | `ws:cnc-system-message` | CNC system messages/alarms | `(message)` |
+
+### onBeforeJobStart
+
+Transform the entire G-code file before job execution starts. Ideal for post-processor plugins.
+
+```javascript
+ctx.registerEventHandler('onBeforeJobStart', async (content, context) => {
+  const settings = ctx.getSettings();
+
+  ctx.log(`Processing file: ${context.filename}`);
+
+  // Split into lines
+  const lines = content.split('\n');
+  const processedLines = [];
+
+  for (let line of lines) {
+    line = line.trim();
+
+    // Skip empty lines
+    if (line === '') continue;
+
+    // Strip comments if configured
+    if (settings.stripComments && line.startsWith('(')) {
+      continue;
+    }
+
+    // Transform manual tool changes
+    if (settings.manualToolChange && line.match(/M6/i)) {
+      const toolMatch = line.match(/T(\d+)/i);
+      if (toolMatch) {
+        line = `M0 (Insert Tool ${toolMatch[1]})`;
+      }
+    }
+
+    // Adjust feed rates
+    if (settings.feedMultiplier && line.match(/F[\d.]+/)) {
+      line = line.replace(/F([\d.]+)/i, (match, feed) => {
+        const adjusted = parseFloat(feed) * settings.feedMultiplier;
+        return `F${adjusted.toFixed(1)}`;
+      });
+    }
+
+    processedLines.push(line);
+  }
+
+  ctx.log(`Processed ${lines.length} → ${processedLines.length} lines`);
+
+  // Must return modified content
+  return processedLines.join('\n');
+});
+```
+
+**Context object:**
+```javascript
+{
+  filename: "file.gcode",
+  filePath: "/path/to/file.gcode",
+  sourceId: "job"
+}
+```
+
+**Must return the file content** (modified or unchanged). This is called ONCE per job, before any lines are sent.
 
 ### onBeforeCommand
 

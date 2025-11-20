@@ -35,6 +35,7 @@ ncSender is a cross-platform CNC controller application that provides a clean, i
 - [Button Interactions](Button-Interactions) - Click, long-press, and special actions
 - [Keyboard Shortcuts](Keyboard-Shortcuts) - Speed up your workflow
 - [Troubleshooting](Troubleshooting) - Common issues and solutions
+- [Tips and Tricks](Tips) - Platform-specific tips and configuration guides
 - [FAQ](FAQ) - Frequently asked questions
 
 ## Current Limitations
