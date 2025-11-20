@@ -112,7 +112,7 @@ Every plugin requires a `manifest.json` file with the following structure:
 
 ### index.js
 
-The entry point file must export `onLoad` and optionally `onUnload`:
+**IMPORTANT:** The entry point file must use ES6 module syntax with `export function`, NOT `module.exports`.
 
 ```javascript
 /**
@@ -141,6 +141,20 @@ export function onUnload() {
   console.log('Plugin unloaded');
   // Clean up resources
 }
+```
+
+**Common Mistakes:**
+
+❌ **WRONG** - Using CommonJS syntax:
+```javascript
+function onLoad(ctx) { ... }
+module.exports = { onLoad };
+```
+
+✅ **CORRECT** - Using ES6 export syntax:
+```javascript
+export function onLoad(ctx) { ... }
+export function onUnload() { ... }
 ```
 
 ---
@@ -520,6 +534,26 @@ Transform the entire G-code file when it is loaded or uploaded. This is the prim
 - When a file is loaded from the file list
 - Before the file is cached and displayed in the visualizer
 
+**Event Handler Signature:**
+
+```javascript
+ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
+  // content: STRING - The entire file content as a single string
+  // context: OBJECT - { filename, filePath, sourceId }
+
+  // MUST RETURN: STRING - The modified file content
+  return modifiedContent;
+});
+```
+
+**⚠️ CRITICAL: Parameter Types**
+- `content` is a **STRING** (the entire file as one string), NOT an array
+- You must **return a STRING**, NOT an array or object
+- Split content into lines using `content.split('\n')`
+- Join lines back using `array.join('\n')` before returning
+
+**Complete Example:**
+
 ```javascript
 ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
   const settings = ctx.getSettings();
@@ -527,7 +561,7 @@ ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
   ctx.log(`Processing file: ${context.filename}`);
   ctx.log(`Source: ${context.sourceId}`); // 'upload' or 'load'
 
-  // Split into lines
+  // Split string into lines
   const lines = content.split('\n');
   const processedLines = [];
 
@@ -563,7 +597,7 @@ ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
 
   ctx.log(`Processed ${lines.length} → ${processedLines.length} lines`);
 
-  // Must return modified content
+  // IMPORTANT: Join array back into string before returning
   return processedLines.join('\n');
 });
 ```
@@ -577,7 +611,34 @@ ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
 }
 ```
 
-**Must return the file content** (modified or unchanged). This is called ONCE when the file is loaded, before visualization.
+**Common Mistakes:**
+
+❌ **WRONG** - Returning an array:
+```javascript
+ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
+  const lines = content.split('\n');
+  // Process lines...
+  return lines;  // ERROR: Must return string, not array
+});
+```
+
+❌ **WRONG** - Returning an object:
+```javascript
+ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
+  const lines = content.split('\n');
+  // Process lines...
+  return { lines: lines };  // ERROR: Must return string, not object
+});
+```
+
+✅ **CORRECT** - Returning a string:
+```javascript
+ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
+  const lines = content.split('\n');
+  // Process lines...
+  return lines.join('\n');  // CORRECT: Returns string
+});
+```
 
 **Use cases:**
 - Converting CAM software output to machine-specific format
@@ -1450,6 +1511,147 @@ export function onLoad(ctx) {
 ```
 
 With `priority: 200`, this logger executes before other plugins, showing the raw command stream.
+
+---
+
+## Common Mistakes and Troubleshooting
+
+### Plugin Not Loading
+
+**Problem:** Plugin installs successfully but doesn't modify G-code files.
+
+**Solutions:**
+1. ✅ Check that you're using `export function onLoad()`, NOT `module.exports`
+2. ✅ Verify the event is registered with `ctx.registerEventHandler()`
+3. ✅ Check the browser console and server logs for errors
+4. ✅ Ensure `minAppVersion` in manifest.json is compatible with your ncSender version
+
+### onGcodeProgramLoad Not Working
+
+**Problem:** Event handler is registered but G-code files aren't being modified.
+
+**Common Causes:**
+
+❌ **WRONG** - Returning wrong type:
+```javascript
+// ERROR: Returning array instead of string
+ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
+  const lines = content.split('\n');
+  return lines;  // Must be lines.join('\n')
+});
+
+// ERROR: Returning object instead of string
+return { lines: processedLines };
+```
+
+✅ **CORRECT** - Returning string:
+```javascript
+ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
+  const lines = content.split('\n');
+  // Process lines...
+  return lines.join('\n');  // Returns string
+});
+```
+
+❌ **WRONG** - Wrong parameter names:
+```javascript
+// ERROR: Using wrong parameter structure
+ctx.registerEventHandler('onGcodeProgramLoad', async (event) => {
+  const { lines, filename } = event;  // 'lines' doesn't exist!
+  return lines;
+});
+```
+
+✅ **CORRECT** - Correct parameters:
+```javascript
+ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
+  // content is a STRING
+  // context has { filename, filePath, sourceId }
+  const lines = content.split('\n');
+  return lines.join('\n');
+});
+```
+
+### Module Export Errors
+
+**Problem:** Plugin fails to load with module errors.
+
+❌ **WRONG** - CommonJS syntax:
+```javascript
+function onLoad(ctx) { ... }
+module.exports = { onLoad, onUnload };
+```
+
+❌ **WRONG** - Default export:
+```javascript
+export default function onLoad(ctx) { ... }
+```
+
+✅ **CORRECT** - Named ES6 exports:
+```javascript
+export function onLoad(ctx) { ... }
+export function onUnload() { ... }
+```
+
+### Event Handler Not Returning
+
+**Problem:** Commands disappear or plugin breaks the command chain.
+
+❌ **WRONG** - Missing return:
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  // Modify commands...
+  // Missing return statement!
+});
+```
+
+✅ **CORRECT** - Always return:
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  // Modify commands...
+  return commands;  // Always return, even if unchanged
+});
+```
+
+### Plugin Modifying Own Commands
+
+**Problem:** Plugin processes commands it injected, causing infinite loops or unwanted behavior.
+
+❌ **WRONG** - Not checking `isOriginal`:
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  for (const cmd of commands) {
+    if (cmd.command.includes('M6')) {  // Will match injected commands too!
+      // Insert command...
+    }
+  }
+  return commands;
+});
+```
+
+✅ **CORRECT** - Check `isOriginal` flag:
+```javascript
+ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+  for (const cmd of commands) {
+    if (cmd.isOriginal && cmd.command.includes('M6')) {  // Only original commands
+      // Insert command...
+    }
+  }
+  return commands;
+});
+```
+
+### Quick Debugging Checklist
+
+When your plugin isn't working:
+
+1. ✅ Check server logs for errors (View > Developer > Toggle Developer Tools > Console)
+2. ✅ Verify plugin is enabled in Settings > Plugins
+3. ✅ Try reloading the plugin (Settings > Plugins > Reload button)
+4. ✅ Add `ctx.log()` statements to trace execution
+5. ✅ Check that event names match exactly (case-sensitive)
+6. ✅ Verify return types (string for onGcodeProgramLoad, array for onBeforeCommand)
+7. ✅ Look at working example plugins in the plugins directory
 
 ---
 
