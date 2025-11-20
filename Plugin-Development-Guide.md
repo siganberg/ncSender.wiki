@@ -51,7 +51,7 @@ Plugins are organized by category:
 
 **Exclusive Categories**: Categories like `tool-changer` only allow one plugin to be enabled at a time. When you enable a plugin in an exclusive category, other plugins in that category are automatically disabled.
 
-**Post-Processor Plugins**: Special category for transforming loaded G-code files. These plugins use the `onBeforeJobStart` event to modify entire files before execution. Common uses include converting CAM output to machine-specific format, adjusting feed rates, transforming tool changes, and adding safety sequences.
+**Post-Processor Plugins**: Special category for transforming loaded G-code files. These plugins use the `onGcodeProgramLoad` event to modify entire files when they are loaded or uploaded. Common uses include converting CAM output to machine-specific format, adjusting feed rates, transforming tool changes, and adding safety sequences.
 
 ### Installation Locations
 
@@ -503,22 +503,29 @@ ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
 
 | Event | Description | Parameters |
 |-------|-------------|------------|
-| `onBeforeJobStart` | Before job starts (file-level) | `(content, context)` |
+| `onGcodeProgramLoad` | When G-code file is loaded/uploaded | `(content, context)` |
+| `onBeforeJobStart` | Before job execution starts (future) | `(content, context)` |
 | `onBeforeCommand` | Before command sent to controller | `(commands, context)` |
 | `onAfterJobEnd` | After job ends | `(context)` |
 | `message` | Message from plugin dialog | `(data)` |
 | `ws:cnc-data` | Real-time CNC data | `(data)` |
 | `ws:cnc-system-message` | CNC system messages/alarms | `(message)` |
 
-### onBeforeJobStart
+### onGcodeProgramLoad
 
-Transform the entire G-code file before job execution starts. Ideal for post-processor plugins.
+Transform the entire G-code file when it is loaded or uploaded. This is the primary event for post-processor plugins.
+
+**When it fires:**
+- When a file is uploaded via the UI
+- When a file is loaded from the file list
+- Before the file is cached and displayed in the visualizer
 
 ```javascript
-ctx.registerEventHandler('onBeforeJobStart', async (content, context) => {
+ctx.registerEventHandler('onGcodeProgramLoad', async (content, context) => {
   const settings = ctx.getSettings();
 
   ctx.log(`Processing file: ${context.filename}`);
+  ctx.log(`Source: ${context.sourceId}`); // 'upload' or 'load'
 
   // Split into lines
   const lines = content.split('\n');
@@ -566,11 +573,26 @@ ctx.registerEventHandler('onBeforeJobStart', async (content, context) => {
 {
   filename: "file.gcode",
   filePath: "/path/to/file.gcode",
-  sourceId: "job"
+  sourceId: "upload" | "load"  // 'upload' for new files, 'load' for existing
 }
 ```
 
-**Must return the file content** (modified or unchanged). This is called ONCE per job, before any lines are sent.
+**Must return the file content** (modified or unchanged). This is called ONCE when the file is loaded, before visualization.
+
+**Use cases:**
+- Converting CAM software output to machine-specific format
+- Adjusting feed rates and spindle speeds
+- Transforming tool change commands (automatic to manual)
+- Adding machine-specific initialization sequences
+- Stripping comments or debug information
+
+### onBeforeJobStart
+
+Reserved for future implementation. This event will fire when job execution actually starts (user clicks "Start Job"), not when files are loaded.
+
+**Status:** Currently not implemented. For file-level post-processing, use `onGcodeProgramLoad` instead.
+
+**Planned use case:** Dynamic adjustments based on machine state at job start time (e.g., adjusting based on current tool offset, workpiece coordinate system, etc.).
 
 ### onBeforeCommand
 
