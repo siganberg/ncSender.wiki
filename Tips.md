@@ -95,3 +95,30 @@ sudo chmod 0440 /etc/sudoers.d/ncsender-updates
 ```
 
 > **Warning**: Only use these configurations on dedicated CNC controller machines, not on shared or internet-facing systems.
+
+
+### Allow Flashing SLB/SLB-EXT from Linux (Raspberry Pi) 
+
+If you get the following error during flashing 
+```
+[11:12:29 AM] [ERROR] Flash error: initialize error: Error: LIBUSB_ERROR_ACCESS 
+```
+
+LIBUSB_ERROR_ACCESS on a Raspberry Pi (including Pi 5) almost always means permissions or device ownership when the STM32 switches into DFU (USB) mode.
+
+
+Create rules
+```bash
+sudo nano /etc/udev/rules.d/99-stm32-dfu.rules
+```
+
+Add the following
+```
+SUBSYSTEM=="usb", ATTR{idVendor}=="0483", ATTR{idProduct}=="df11", MODE="0666", GROUP="plugdev"
+```
+
+and then reoload:
+```bash
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+```
