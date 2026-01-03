@@ -14,6 +14,7 @@ Complete and up-to-date guide for developing plugins for ncSender CNC controller
 - [Command Processing](#command-processing)
 - [Event System](#event-system)
 - [Settings Management](#settings-management)
+- [Plugin Messages (MSG Protocol)](#plugin-messages-msg-protocol)
 - [UI Integration](#ui-integration)
 - [Real-Time Data Access](#real-time-data-access)
 - [Distribution](#distribution)
@@ -829,6 +830,108 @@ const unitsPreference = appSettings.unitsPreference;  // 'metric' or 'imperial'
 const senderPort = appSettings.senderPort;           // REST API port (usually 8090)
 const toolCount = appSettings.tool?.count;           // Number of tools
 ```
+
+---
+
+## Plugin Messages (MSG Protocol)
+
+Plugins can send messages back to the ncSender application through the CNC controller using the MSG protocol. These messages are intercepted by the plugin manager and can trigger UI actions like showing modals or updating state.
+
+### Message Format
+
+**Required Format:** `[MSG:PLUGIN_<PluginCode>:<MESSAGE_ID>]`
+
+The `PLUGIN_` prefix is **REQUIRED** as of ncSender v0.3.41+. This prefix distinguishes plugin messages from GRBL system messages like `[MSG:Homed:XY]`.
+
+**Examples:**
+- `[MSG:PLUGIN_RCS:LOAD_MESSAGE]` - Message from RapidChange ATC plugin
+- `[MSG, PLUGIN_RCS:TOOL_CHANGE_COMPLETE]` - Alternative comma format
+- `[MSG:PLUGIN_DUSTBOOT:EXTENDED]` - Message from dust boot plugin
+
+**Components:**
+- `PLUGIN_` - Required prefix (literal text)
+- `PluginCode` - Your plugin's short identifier (typically 2-6 uppercase letters)
+- `MESSAGE_ID` - The message identifier (uppercase letters, numbers, underscores)
+
+### Sending Messages from Plugins
+
+Plugin messages are typically sent through G-code commands that the controller echoes back. The most common approach is using `M117` (display message) or embedding messages in comments:
+
+```javascript
+export function onLoad(ctx) {
+  // Example: Send a message when tool change is complete
+  ctx.registerEventHandler('onBeforeCommand', async (commands, context) => {
+    // After detecting tool change completion in your plugin logic...
+    const notificationCommand = {
+      command: 'M117 [MSG:PLUGIN_MYPLUG:TOOL_READY]',
+      meta: {
+        silent: true,
+        sourceId: context.sourceId,
+        isOriginal: false
+      }
+    };
+
+    commands.push(notificationCommand);
+    return commands;
+  });
+}
+```
+
+### Plugin Manager Behavior
+
+When a message matching the `PLUGIN_` pattern is detected:
+
+1. **Message is parsed** and extracted from CNC data stream
+2. **Saved to settings** at `settings.pluginMessage`:
+   ```javascript
+   {
+     pluginCode: "MYPLUG",
+     messageId: "TOOL_READY",
+     rawData: "[MSG:PLUGIN_MYPLUG:TOOL_READY]",
+     timestamp: 1732169088519
+   }
+   ```
+3. **Can trigger modals** via `ctx.showModal()` in response to the message
+4. **Persisted across sessions** so modals can be restored after page reload
+
+### Clearing Plugin Messages
+
+Plugin messages saved to settings can be cleared using the special command:
+
+```javascript
+await ctx.sendGcode('$NCSENDER_CLEAR_MSG', { silent: true });
+```
+
+This is useful when a plugin modal is closed and you want to prevent it from reappearing on page reload.
+
+### Common Use Cases
+
+**1. Tool Change Notifications**
+```javascript
+// After tool change completes, notify the application
+await ctx.sendGcode('M117 [MSG:PLUGIN_RCS:TOOL_CHANGE_COMPLETE]');
+```
+
+**2. Modal Triggers**
+```javascript
+// Trigger a modal to show instructions
+await ctx.sendGcode('M117 [MSG:PLUGIN_RCS:LOAD_MESSAGE]');
+// Then handle the message to display a modal
+```
+
+**3. State Updates**
+```javascript
+// Notify when accessory state changes
+await ctx.sendGcode('M117 [MSG:PLUGIN_DUSTBOOT:EXTENDED]');
+```
+
+### Important Notes
+
+- **GRBL messages are ignored**: Messages like `[MSG:Homed:XY]` without the `PLUGIN_` prefix are NOT intercepted
+- **Case insensitive**: Pattern matching is case-insensitive
+- **Both formats supported**: Comma and colon formats work: `[MSG:PLUGIN_X:Y]` or `[MSG, PLUGIN_X:Y]`
+- **Version requirement**: Requires ncSender v0.3.41+ and plugins must set `minAppVersion: "0.3.41"`
+- **Plugin code validation**: Only messages from loaded plugins are processed
 
 ---
 

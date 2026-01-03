@@ -32,6 +32,7 @@ ncSender is a cross-platform CNC controller application that provides a clean, i
 - [Plugin Development Guide](Plugin-Development-Guide) - Creating custom plugins for ncSender
 
 ### Reference
+- [API Reference](API-Reference) - REST API and WebSocket documentation for integrations
 - [Button Interactions](Button-Interactions) - Click, long-press, and special actions
 - [Keyboard Shortcuts](Keyboard-Shortcuts) - Speed up your workflow
 - [Troubleshooting](Troubleshooting) - Common issues and solutions
