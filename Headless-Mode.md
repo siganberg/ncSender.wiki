@@ -51,6 +51,28 @@ set PORT=9000
 "C:\Program Files\ncSender\resources\server\NcSender.Server.exe"
 ```
 
+## Enable Remote Control
+
+Remote control must be enabled in `settings.json` for the headless server to accept browser connections. Open (or create) the settings file and add:
+
+```json
+{
+  "remoteControl": {
+    "enabled": true
+  }
+}
+```
+
+Settings file location:
+
+| Platform | Path |
+|----------|------|
+| **macOS** | `~/Library/Application Support/ncSender/settings.json` |
+| **Windows** | `%APPDATA%/ncSender/settings.json` |
+| **Linux** | `~/.config/ncSender/settings.json` |
+
+> **Tip:** If you've previously run ncSender with the desktop UI, `settings.json` already exists. Just ensure the `remoteControl.enabled` field is set to `true`.
+
 ## Auto-Start on Boot
 
 ### Linux (systemd)
