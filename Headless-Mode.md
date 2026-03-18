@@ -107,15 +107,8 @@ Open Command Prompt and run:
 
 ### Linux / Raspberry Pi
 
-**Installed via .deb:**
 ```bash
 /opt/ncSender/resources/server/NcSender.Server
-```
-
-**With AppImage (extract first):**
-```bash
-./ncSender-*.AppImage --appimage-extract
-./squashfs-root/resources/server/NcSender.Server
 ```
 
 **Run in background:**
