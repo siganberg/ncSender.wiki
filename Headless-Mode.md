@@ -74,74 +74,67 @@ hostname -I
 
 ## Launching Headless Mode
 
+Headless mode runs the ncSender server binary directly (without Electron). The server binary is bundled inside the installed application.
+
 ### macOS
 
 Open Terminal and run:
 ```bash
-/Applications/ncSender.app/Contents/MacOS/ncSender --headless
+/Applications/ncSender.app/Contents/Resources/server/NcSender.Server
 ```
 
 **Tips:**
 - Keep Terminal window open (server runs here)
 - Closing Terminal stops server
-- Or run as background service (advanced)
-
-![macOS Headless Launch](images/headless-macos-launch.png)
-*Screenshot: Launching headless mode on macOS*
+- Or set up as Launch Agent (see Auto-Start section below)
 
 ### Windows
 
 Open Command Prompt and run:
 ```cmd
-"C:\Program Files\ncSender\ncSender.exe" --headless
+"C:\Program Files\ncSender\resources\server\NcSender.Server.exe"
 ```
 
 **Or create a shortcut:**
 1. Right-click desktop > New > Shortcut
-2. Enter: `"C:\Program Files\ncSender\ncSender.exe" --headless`
-3. Name it "ncSender Headless"
+2. Enter: `"C:\Program Files\ncSender\resources\server\NcSender.Server.exe"`
+3. Name it "ncSender Server"
 4. Double-click to launch
 
 **Tips:**
 - Keep Command Prompt open
-- Or run as Windows Service (advanced)
-
-![Windows Headless Launch](images/headless-windows-launch.png)
-*Screenshot: Launching headless mode on Windows*
+- Or set up as Task Scheduler task (see Auto-Start section below)
 
 ### Linux / Raspberry Pi
 
-**With AppImage:**
+**Installed via .deb:**
 ```bash
-./ncSender-*.AppImage --headless
+/opt/ncSender/resources/server/NcSender.Server
 ```
 
-**Installed version:**
+**With AppImage (extract first):**
 ```bash
-ncSender --headless
+./ncSender-*.AppImage --appimage-extract
+./squashfs-root/resources/server/NcSender.Server
 ```
 
 **Run in background:**
 ```bash
-nohup ncSender --headless &
+nohup /opt/ncSender/resources/server/NcSender.Server &
 ```
 
 **Tips:**
-- Use systemd for auto-start on boot
-- Monitor with `ps aux | grep ncSender`
-
-![Linux Headless Launch](images/headless-linux-launch.png)
-*Screenshot: Launching headless mode on Linux*
+- Use systemd for auto-start on boot (see Auto-Start section below)
+- Monitor with `ps aux | grep NcSender`
 
 ### Verify Server is Running
 
-After launching, you should see:
-```
-ncSender server running on port 8090
-Access at: http://192.168.1.100:8090
+After launching, you should see log output indicating the server started. Test with:
+```bash
+curl http://localhost:8090/api/health
 ```
 
-Or similar message indicating server started.
+Then open `http://<host-ip>:8090` in any browser.
 
 ## Accessing Headless Mode
 
@@ -226,140 +219,6 @@ Works great on tablets:
 - Complex G-code visualizations
 - Multiple simultaneous clients
 
-## Server-Only Mode (Without Electron)
-
-For dedicated machines (Raspberry Pi, shop PC, NAS), you can run the server binary directly without the Electron wrapper. This uses less memory and is ideal for permanent installations.
-
-### Locate the Server Binary
-
-The server binary is bundled inside the installed application:
-
-**macOS:**
-```bash
-/Applications/ncSender.app/Contents/Resources/server/NcSender.Server
-```
-
-**Windows:**
-```cmd
-"C:\Program Files\ncSender\resources\server\NcSender.Server.exe"
-```
-
-**Linux (installed via .deb):**
-```bash
-/opt/ncSender/resources/server/NcSender.Server
-```
-
-**Linux (AppImage — extract first):**
-```bash
-./ncSender-*.AppImage --appimage-extract
-./squashfs-root/resources/server/NcSender.Server
-```
-
-### Run the Server
-
-Simply execute the binary. It serves the API and the web UI on port 8090:
-
-**macOS:**
-```bash
-/Applications/ncSender.app/Contents/Resources/server/NcSender.Server
-```
-
-**Windows:**
-```cmd
-"C:\Program Files\ncSender\resources\server\NcSender.Server.exe"
-```
-
-**Linux:**
-```bash
-/opt/ncSender/resources/server/NcSender.Server
-```
-
-Then open `http://<host-ip>:8090` in any browser.
-
-### Systemd Service (Linux)
-
-For auto-start on boot:
-
-```ini
-[Unit]
-Description=ncSender Server
-After=network.target
-
-[Service]
-Type=simple
-User=youruser
-ExecStart=/opt/ncSender/resources/server/NcSender.Server
-WorkingDirectory=/opt/ncSender/resources/server
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-sudo cp ncsender.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable ncsender
-sudo systemctl start ncsender
-```
-
-### macOS Launch Agent
-
-Create `~/Library/LaunchAgents/com.ncsender.server.plist`:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.ncsender.server</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/Applications/ncSender.app/Contents/Resources/server/NcSender.Server</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <true/>
-</dict>
-</plist>
-```
-
-```bash
-launchctl load ~/Library/LaunchAgents/com.ncsender.server.plist
-```
-
-### Windows Task Scheduler
-
-1. Open Task Scheduler
-2. Create Basic Task > "ncSender Server"
-3. Trigger: "When the computer starts"
-4. Action: Start a program
-5. Program: `C:\Program Files\ncSender\resources\server\NcSender.Server.exe`
-6. Finish
-
-Or via command line:
-```cmd
-schtasks /create /tn "ncSender Server" /tr "\"C:\Program Files\ncSender\resources\server\NcSender.Server.exe\"" /sc onstart /ru SYSTEM
-```
-
-### Custom Port
-
-Set the port via environment variable:
-
-**macOS/Linux:**
-```bash
-PORT=9000 /opt/ncSender/resources/server/NcSender.Server
-```
-
-**Windows:**
-```cmd
-set PORT=9000
-"C:\Program Files\ncSender\resources\server\NcSender.Server.exe"
-```
-
 ## Advanced Configuration
 
 ### Custom Port
@@ -418,35 +277,22 @@ For encrypted access:
 
 ## Auto-Start on Boot
 
-### Windows Service
-
-Use NSSM (Non-Sucking Service Manager):
-1. Download NSSM
-2. Install ncSender as service
-3. Configure to start on boot
-4. Runs in background
-
-### macOS Launch Agent
-
-Create plist file for Launch Agent:
-- Runs on login or boot
-- Background service
-- Requires scripting knowledge
-
 ### Linux Systemd
 
-Create systemd service file:
+Create `/etc/systemd/system/ncsender.service`:
 
 ```ini
 [Unit]
-Description=ncSender Headless
+Description=ncSender Server
 After=network.target
 
 [Service]
 Type=simple
 User=youruser
-ExecStart=/path/to/ncSender --headless
+ExecStart=/opt/ncSender/resources/server/NcSender.Server
+WorkingDirectory=/opt/ncSender/resources/server
 Restart=always
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
@@ -454,8 +300,51 @@ WantedBy=multi-user.target
 
 Enable and start:
 ```bash
+sudo systemctl daemon-reload
 sudo systemctl enable ncsender
 sudo systemctl start ncsender
+```
+
+### macOS Launch Agent
+
+Create `~/Library/LaunchAgents/com.ncsender.server.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ncsender.server</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/ncSender.app/Contents/Resources/server/NcSender.Server</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+</dict>
+</plist>
+```
+
+Load it:
+```bash
+launchctl load ~/Library/LaunchAgents/com.ncsender.server.plist
+```
+
+### Windows Task Scheduler
+
+1. Open Task Scheduler
+2. Create Basic Task > "ncSender Server"
+3. Trigger: "When the computer starts"
+4. Action: Start a program
+5. Program: `C:\Program Files\ncSender\resources\server\NcSender.Server.exe`
+6. Finish
+
+Or via command line:
+```cmd
+schtasks /create /tn "ncSender Server" /tr "\"C:\Program Files\ncSender\resources\server\NcSender.Server.exe\"" /sc onstart /ru SYSTEM
 ```
 
 ## Raspberry Pi Setup
