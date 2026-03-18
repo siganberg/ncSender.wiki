@@ -226,6 +226,140 @@ Works great on tablets:
 - Complex G-code visualizations
 - Multiple simultaneous clients
 
+## Server-Only Mode (Without Electron)
+
+For dedicated machines (Raspberry Pi, shop PC, NAS), you can run the server binary directly without the Electron wrapper. This uses less memory and is ideal for permanent installations.
+
+### Locate the Server Binary
+
+The server binary is bundled inside the installed application:
+
+**macOS:**
+```bash
+/Applications/ncSender.app/Contents/Resources/server/NcSender.Server
+```
+
+**Windows:**
+```cmd
+"C:\Program Files\ncSender\resources\server\NcSender.Server.exe"
+```
+
+**Linux (installed via .deb):**
+```bash
+/opt/ncSender/resources/server/NcSender.Server
+```
+
+**Linux (AppImage — extract first):**
+```bash
+./ncSender-*.AppImage --appimage-extract
+./squashfs-root/resources/server/NcSender.Server
+```
+
+### Run the Server
+
+Simply execute the binary. It serves the API and the web UI on port 8090:
+
+**macOS:**
+```bash
+/Applications/ncSender.app/Contents/Resources/server/NcSender.Server
+```
+
+**Windows:**
+```cmd
+"C:\Program Files\ncSender\resources\server\NcSender.Server.exe"
+```
+
+**Linux:**
+```bash
+/opt/ncSender/resources/server/NcSender.Server
+```
+
+Then open `http://<host-ip>:8090` in any browser.
+
+### Systemd Service (Linux)
+
+For auto-start on boot:
+
+```ini
+[Unit]
+Description=ncSender Server
+After=network.target
+
+[Service]
+Type=simple
+User=youruser
+ExecStart=/opt/ncSender/resources/server/NcSender.Server
+WorkingDirectory=/opt/ncSender/resources/server
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo cp ncsender.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable ncsender
+sudo systemctl start ncsender
+```
+
+### macOS Launch Agent
+
+Create `~/Library/LaunchAgents/com.ncsender.server.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.ncsender.server</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/ncSender.app/Contents/Resources/server/NcSender.Server</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+</dict>
+</plist>
+```
+
+```bash
+launchctl load ~/Library/LaunchAgents/com.ncsender.server.plist
+```
+
+### Windows Task Scheduler
+
+1. Open Task Scheduler
+2. Create Basic Task > "ncSender Server"
+3. Trigger: "When the computer starts"
+4. Action: Start a program
+5. Program: `C:\Program Files\ncSender\resources\server\NcSender.Server.exe`
+6. Finish
+
+Or via command line:
+```cmd
+schtasks /create /tn "ncSender Server" /tr "\"C:\Program Files\ncSender\resources\server\NcSender.Server.exe\"" /sc onstart /ru SYSTEM
+```
+
+### Custom Port
+
+Set the port via environment variable:
+
+**macOS/Linux:**
+```bash
+PORT=9000 /opt/ncSender/resources/server/NcSender.Server
+```
+
+**Windows:**
+```cmd
+set PORT=9000
+"C:\Program Files\ncSender\resources\server\NcSender.Server.exe"
+```
+
 ## Advanced Configuration
 
 ### Custom Port
