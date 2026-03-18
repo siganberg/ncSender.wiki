@@ -519,24 +519,6 @@ ps aux | grep ncSender
 kill <PID>
 ```
 
-## Alternatives to Headless Mode
-
-If headless mode doesn't suit your needs:
-
-**Remote Desktop:**
-- Access full desktop
-- VNC, TeamViewer, Windows Remote Desktop
-- More overhead, but familiar
-
-**Web-Based Controllers:**
-- cncjs
-- Universal Gcode Sender
-- Different software, web-first design
-
-**Direct Connection:**
-- Use ncSender desktop on workshop computer
-- No network complexity
-
 ## Related Topics
 
 - [Settings and Configuration](Settings-and-Configuration) - Configuring remote port
